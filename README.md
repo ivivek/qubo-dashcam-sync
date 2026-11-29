@@ -1,8 +1,24 @@
 # qubo-dashcam-sync
 
-Sync a **Qubo GPS dashcam** to a Raspberry Pi without the phone app. A Pi in the garage watches
-for the dashcam's Wi-Fi, joins it whenever the car is nearby with the ignition on, downloads
-what's new, and sends Telegram notifications. It syncs:
+Sync a **Qubo GPS dashcam** without the phone app. Two ways:
+
+| | **Raspberry Pi in the garage** (recommended if it can reach the car) | **Android app, sync on NFC tap** |
+|---|---|---|
+| How | The Pi watches for the camera's Wi-Fi, joins whenever the car is home with the ignition on, downloads what's new, and sends Telegram notifications | Park, unlock the phone, tap it on an NFC sticker. It joins the camera, downloads what's new, and shows a notification |
+| Effort per trip | None, fully automatic | One tap, ignition still on, wait for ✅ (~10–60 s) |
+| Syncs | GPS, photos, video clips on request | GPS, photos |
+| Needs | A Pi with a good Wi-Fi link to where the car parks | Android 10+ with NFC, a cheap NTAG213/215 sticker |
+
+**Which to use:**
+- **Pi close to the car:** the garage Pi gives the best results. It needs no action, has the
+  longest sync windows, and is the only option for video clips.
+- **Pi too far from the car:** for example, walls or floors in between, so joins fail or downloads
+  crawl (worse than about −75 dBm in the logs). Use the [Android app](android/README.md). The phone
+  sits next to the camera, so the link is always strong.
+- **Not both at once:** the camera seems to allow one client at a time, so a phone sync can knock
+  the Pi off (and the other way round).
+
+The Pi syncs:
 
 - **GPS tracks**: always. Turned into one GPX file per day.
 - **Timelapse and event photos**: optional (`--images`).
@@ -18,6 +34,9 @@ car arrives / leaves  ->  Pi sees "DashCam GPS_<MAC>" Wi-Fi  ->  join  ->  sync 
 > - ✅ **Pi on Ethernet, `wlan0` used only for the camera**: tested and running.
 > - ⚠️ **Pi on Wi-Fi only** (the same adapter is used for home internet and the camera): implemented
 >   (the Pi leaves home Wi-Fi for the session and reconnects afterwards) but **not tested yet**.
+> - ⚠️ **Android app**: tested on one phone with the real camera: tap, join and card listing work.
+>   The full GPS and photo sync is tested only against the mock camera so far. On phones without a
+>   lock-screen NFC setting, the tap needs the phone unlocked.
 
 ## How it works
 
@@ -56,6 +75,7 @@ Rough data per driving hour: GPS ~200 kB, photos ~6.5 MB, video ~260 MB. The cam
 | `dashcam-watch.service` | systemd unit template |
 | `analyze.py` / `sanitize.py` | Privacy-safe summaries: counts and structure only, no coordinates or frames |
 | `tools/mockcam.py` | Mock camera with synthetic files, for testing without the car |
+| `android/` | Android app: sync on NFC tap ([android/README.md](android/README.md)) |
 | `probe.sh` / `explore.py` | One-off tools used to discover the camera's IP, ports and SD card layout |
 | `DESIGN.md` | Camera facts, GPS file format, Android app design |
 

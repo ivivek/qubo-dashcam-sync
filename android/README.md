@@ -17,6 +17,26 @@ Data goes to `Android/data/io.github.ivivek.dashcamsync/files/footage/`, which m
 folder tree and has a `gpx/` folder (the same layout as the Pi's `footage/`). Uninstalling the app
 deletes it.
 
+## Screens
+
+- **Home:**
+  - status chips: camera paired, NFC on;
+  - while syncing: live progress (`GPS 3 of 5`, `Photos 40 of 120`) and **Cancel**;
+  - otherwise: the last result, colour-coded;
+  - **Sync now**;
+  - a reminder of the after-drive routine;
+  - what's stored on the phone.
+- **Setup** (first run): camera Wi-Fi → pair → write the NFC sticker → phone settings (NFC,
+  notifications, background sync), each with a ✓.
+- **Settings:** time limit per sync (30–300 s), photos on/off, setup, diagnostics log.
+- **Notifications:**
+  - a silent progress notification with **Cancel**;
+  - one alerting result: *"Dashcam synced · OK to switch off"*, *"partly synced"* or *"failed"*,
+    with a plain-words reason.
+
+The screens use Jetpack Compose + Material 3 (colours follow the wallpaper on Android 12+; dark
+mode supported). The sync path uses platform APIs only.
+
 The sync logic (`CamSync.kt`) is a port of the GPS and photo parts of `sync.py`:
 - finished GPS files and past day folders are remembered, so repeat syncs stay fast;
 - growing GPS files are fetched again only when their size changes;
@@ -51,23 +71,20 @@ adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity                 
 adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock ""                 # back to the real camera
 ```
 
-Mock syncs go to `files/footage-mock/`, separate from real data.
-
-```
-```
+Mock syncs go to `files/footage-mock/`, separate from real data. Switching between the mock and
+the real camera clears the last result shown on the home screen.
 
 ## Use
 
-1. Enter the camera Wi-Fi name and password, then tap **Save**.
+1. The setup screen opens on first launch. Enter the camera Wi-Fi name and password.
 2. With the car on, tap **Pair camera** and pick the camera from the system dialog. You only do
    this once.
-3. Tap **Write NFC tag** and hold a blank NTAG213/215 sticker to the phone.
-4. Phone settings: turn NFC on, and if your phone has the option, turn off **Require device unlock
-   for NFC**.
+3. Tap **Write sticker** and hold a blank NTAG213/215 sticker to the phone.
+4. Phone settings: the setup screen checks NFC, notifications and background sync. If your phone
+   has **Require device unlock for NFC**, turn it off.
 5. Unlock the phone and tap the sticker. With the screen on and the phone locked, the tap works
    only on phones that offer that setting. On phones with a fingerprint sensor in the power button,
    unlocking is a single press. Many phones, for example some running Android 13, have no such setting and read tags only when
    unlocked.
 
-**Test now** runs the same steps without the tag. Settings: the time limit per sync, and photos
-on or off.
+**Sync now** on the home screen runs the same steps without the sticker.

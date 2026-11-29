@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -14,10 +15,13 @@ android {
         minSdk = 29          // WifiNetworkSpecifier (join one Wi-Fi from an app) needs Android 10
         targetSdk = 36
         versionCode = 1
-        versionName = "0.2"
+        versionName = "0.3"
     }
 
-    buildFeatures { buildConfig = true }         // BuildConfig.DEBUG gates the mock camera setting
+    buildFeatures {
+        buildConfig = true                       // BuildConfig.DEBUG gates the mock camera setting
+        compose = true
+    }
 
     buildTypes {
         release {
@@ -34,8 +38,14 @@ kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
 
-// App: platform APIs only (keeps the APK tiny). JUnit is for the JVM tests only.
+// Screens use Compose + Material 3. The sync code (CamSync, SyncService, TapActivity) uses
+// platform APIs only. JUnit is for the JVM tests.
 dependencies {
+    implementation(platform("androidx.compose:compose-bom:2025.01.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.activity:activity-compose:1.9.1")
     testImplementation("junit:junit:4.13.2")
 }
 

@@ -21,7 +21,12 @@ class TapActivity : Activity() {
         // Only changes the setting; start TapActivity without the extra to sync.
         val mock = intent.getStringExtra("mock")
         if (BuildConfig.DEBUG && mock != null) {
-            Prefs(this).mockHost = mock.trim()
+            Prefs(this).apply {
+                mockHost = mock.trim()
+                lastText = ""                      // results of the other mode don't apply
+                lastAt = 0
+                lastOkAt = 0
+            }
             AppLog.add(this, if (mock.isBlank()) "debug: real camera" else "debug: mock camera ${mock.trim()}")
             return finish()
         }

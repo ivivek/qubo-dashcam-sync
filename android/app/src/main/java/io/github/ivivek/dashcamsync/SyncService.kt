@@ -16,8 +16,8 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.IBinder
 import android.os.SystemClock
-import java.net.HttpURLConnection
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
@@ -31,36 +31,53 @@ import kotlin.concurrent.thread
 class SyncService : Service() {
 
     companion object {
-        private const val CHANNEL = "sync"
+        private const val CH_PROGRESS = "progress"      // silent, updated often
+        private const val CH_RESULT = "result"          // alerts once: "done, switch off"
         private const val ID_PROGRESS = 1
         private const val ID_RESULT = 2
+        private const val ACTION_CANCEL = "cancel"
         private const val JOIN_TIMEOUT_MS = 60_000
         private const val SERVER_WAIT_MS = 45_000L   // the file server starts after the camera's Wi-Fi
         @Volatile var running = false
+        @Volatile private var cancel = false
         /** Called (on the sync thread) once the join finished either way; TapActivity closes on it. */
         @Volatile var onJoinDone: (() -> Unit)? = null
 
         fun start(c: Context, source: String) {
             c.startForegroundService(Intent(c, SyncService::class.java).putExtra("source", source))
         }
+
+        fun cancel(c: Context) {
+            if (running) c.startService(Intent(c, SyncService::class.java).setAction(ACTION_CANCEL))
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        channel()
-        startForeground(ID_PROGRESS, note("Connecting to camera…", ongoing = true),
+        if (intent?.action == ACTION_CANCEL) {
+            if (running) {
+                cancel = true
+                AppLog.add(this, "cancel requested")
+            } else stopSelf()
+            return START_NOT_STICKY
+        }
+        channels()
+        startForeground(ID_PROGRESS, progressNote("Connecting to camera…", 0, 0),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (running) return START_NOT_STICKY
         running = true
+        cancel = false
+        SyncStatus.running = true
         val source = intent?.getStringExtra("source") ?: "?"
         thread(name = "sync") {
             try {
                 run(source)
             } catch (e: Exception) {
-                finish("❌ ${e.javaClass.simpleName}: ${e.message}")
+                finish("❌ Something went wrong (${e.javaClass.simpleName}). Tap again.")
             } finally {
                 running = false
+                SyncStatus.running = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -77,9 +94,10 @@ class SyncService : Service() {
         }
         if (prefs.ssid.isEmpty()) {
             joinDone()
-            return finish("❌ Set the camera Wi-Fi name in the app first")
+            return finish("❌ Finish the setup first: open the app and enter the camera Wi-Fi.")
         }
         AppLog.add(this, "sync start ($source), paired=${prefs.bssid.isNotEmpty()}")
+        progress("Joining camera", 0, 0)
         val cm = getSystemService(ConnectivityManager::class.java)
         val spec = WifiNetworkSpecifier.Builder().setSsid(prefs.ssid).apply {
             if (prefs.bssid.isNotEmpty()) setBssid(MacAddress.fromString(prefs.bssid))
@@ -100,9 +118,16 @@ class SyncService : Service() {
         val t0 = SystemClock.elapsedRealtime()
         cm.requestNetwork(request, cb, JOIN_TIMEOUT_MS)
         try {
-            val r = result.poll(JOIN_TIMEOUT_MS + 5_000L, TimeUnit.MILLISECONDS) ?: "timed out"
+            var r: Any? = null
+            while (r == null && !cancel && SystemClock.elapsedRealtime() - t0 < JOIN_TIMEOUT_MS + 5_000L) {
+                r = result.poll(500, TimeUnit.MILLISECONDS)
+            }
             joinDone()
-            if (r !is Network) return finish("❌ Camera Wi-Fi not joined ($r)")
+            if (cancel) return finish("⏹ Cancelled")
+            if (r !is Network) {
+                AppLog.add(this, "join failed (${r ?: "timed out"})")
+                return finish("❌ Camera not found. Is the ignition on? (Or the \"Connect\" prompt was declined.)")
+            }
             val joinS = (SystemClock.elapsedRealtime() - t0) / 1000.0
             AppLog.add(this, "joined camera Wi-Fi in %.1f s".format(Locale.US, joinS))
             // Traffic goes over the camera network explicitly: mobile data stays the internet.
@@ -114,10 +139,10 @@ class SyncService : Service() {
     }
 
     private fun sync(prefs: Prefs, base: String, open: (URL) -> HttpURLConnection, joinS: Double?) {
-        progress("Waiting for the camera's file server…")
+        progress("Waiting for the camera", 0, 0)
         val t1 = SystemClock.elapsedRealtime()
         var lastErr: String? = "no answer"
-        while (lastErr != null && SystemClock.elapsedRealtime() - t1 < SERVER_WAIT_MS) {
+        while (lastErr != null && !cancel && SystemClock.elapsedRealtime() - t1 < SERVER_WAIT_MS) {
             try {
                 val c = open(URL(base + CamSync.ROOT))
                 c.connectTimeout = 5_000
@@ -129,14 +154,23 @@ class SyncService : Service() {
                 Thread.sleep(2_000)
             }
         }
-        if (lastErr != null) return finish("❌ The camera's file server didn't answer ($lastErr)")
+        if (cancel) return finish("⏹ Cancelled")
+        if (lastErr != null) {
+            AppLog.add(this, "file server: $lastErr")
+            return finish("❌ The camera is still starting up. Try again in about 20 s.")
+        }
 
         // Mock data in its own folder: fake GPS must never mix into a real day's GPX.
-        val dest = if (joinS == null) File(getExternalFilesDir(null), "footage-mock") else Prefs.footage(this)
+        val dest = if (joinS == null) Prefs.footageMock(this) else Prefs.footage(this)
         val r = CamSync(base, dest, open,
             log = { AppLog.add(this, it) },
-            progress = { progress("Syncing $it…") },
+            progress = { phase, done, total -> progress(phase, done, total) },
+            cancelled = { cancel },
         ).run(prefs.timeLimitS * 1000L, prefs.photos)
+        if (r.error != null) {
+            AppLog.add(this, "sync error: ${r.error}")
+            r.error = "Lost the camera during the sync. Tap again: nothing is lost, it carries on."
+        }
         finish(r.summary() + (joinS?.let { "\nJoined camera in %.0f s".format(Locale.US, it) } ?: ""))
     }
 
@@ -146,36 +180,69 @@ class SyncService : Service() {
     }
 
     private fun finish(msg: String) {
-        AppLog.add(this, msg)
-        getSystemService(NotificationManager::class.java).notify(ID_RESULT, note(msg, ongoing = false))
+        AppLog.add(this, msg.replace("\n", " · "))
+        Prefs(this).apply {
+            lastAt = System.currentTimeMillis()
+            lastText = msg
+            if (msg.startsWith("✅")) lastOkAt = lastAt
+        }
+        getSystemService(NotificationManager::class.java).notify(ID_RESULT, resultNote(msg))
     }
 
-    private fun progress(msg: String) =
-        getSystemService(NotificationManager::class.java).notify(ID_PROGRESS, note(msg, ongoing = true))
-
-    private fun channel() {
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "Sync", NotificationManager.IMPORTANCE_DEFAULT))
+    private fun progress(phase: String, done: Int, total: Int) {
+        SyncStatus.phase = phase
+        SyncStatus.done = done
+        SyncStatus.total = total
+        val text = if (total > 0) "$phase ${done + 1} of $total" else "$phase…"
+        getSystemService(NotificationManager::class.java).notify(ID_PROGRESS, progressNote(text, done, total))
     }
 
-    private fun note(text: String, ongoing: Boolean): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE)
-        // stat_sys_download is animated: only for the in-progress notification
+    private fun channels() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.deleteNotificationChannel("sync")                        // single channel of versions <= 0.2
+        nm.createNotificationChannels(listOf(
+            NotificationChannel(CH_PROGRESS, "Sync progress", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CH_RESULT, "Sync result", NotificationManager.IMPORTANCE_DEFAULT),
+        ))
+    }
+
+    private fun openApp() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+        PendingIntent.FLAG_IMMUTABLE)
+
+    private fun progressNote(text: String, done: Int, total: Int): Notification {
+        val stop = PendingIntent.getService(this, 1,
+            Intent(this, SyncService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CH_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)     // animated: only while running
+            .setContentTitle("Syncing dashcam · keep the ignition on")
+            .setContentText(text)
+            .setProgress(total, done, total == 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openApp())
+            .addAction(Notification.Action.Builder(null, "Cancel", stop).build())
+            .build()
+    }
+
+    private fun resultNote(text: String): Notification {
         val icon = when {
-            ongoing -> android.R.drawable.stat_sys_download
             text.startsWith("✅") -> android.R.drawable.stat_sys_download_done
-            text.startsWith("⚠️") -> android.R.drawable.stat_sys_warning
+            text.startsWith("⚠️") || text.startsWith("⏹") -> android.R.drawable.stat_sys_warning
             else -> android.R.drawable.stat_notify_error
         }
-        return Notification.Builder(this, CHANNEL)
+        val title = when {
+            text.startsWith("✅") -> "Dashcam synced · OK to switch off"
+            text.startsWith("⚠️") -> "Dashcam partly synced"
+            text.startsWith("⏹") -> "Dashcam sync cancelled"
+            else -> "Dashcam sync failed"
+        }
+        return Notification.Builder(this, CH_RESULT)
             .setSmallIcon(icon)
-            .setAutoCancel(!ongoing)
-            .setContentTitle("Dashcam Sync")
-            .setContentText(text)
+            .setContentTitle(title)
+            .setContentText(text.lineSequence().first())
             .setStyle(Notification.BigTextStyle().bigText(text))
-            .setOngoing(ongoing)
-            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setContentIntent(openApp())
             .build()
     }
 }

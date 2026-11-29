@@ -27,10 +27,29 @@ class Prefs(c: Context) {
     var mockHost: String                    // debug builds only: "127.0.0.1:18091" = tools/mockcam.py
         get() = p.getString("mock_host", "") ?: ""
         set(v) = p.edit().putString("mock_host", v).apply()
+    var tagWritten: Boolean
+        get() = p.getBoolean("tag_written", false)
+        set(v) = p.edit().putBoolean("tag_written", v).apply()
+    var setupSeen: Boolean                  // the setup wizard was finished or skipped once
+        get() = p.getBoolean("setup_seen", false)
+        set(v) = p.edit().putBoolean("setup_seen", v).apply()
+
+    /** Last sync result, shown on the home screen. */
+    var lastAt: Long
+        get() = p.getLong("last_at", 0)
+        set(v) = p.edit().putLong("last_at", v).apply()
+    var lastText: String                    // starts with ✅ / ⚠️ / ❌ / ⏹
+        get() = p.getString("last_text", "") ?: ""
+        set(v) = p.edit().putString("last_text", v).apply()
+    var lastOkAt: Long                      // last sync that got everything (✅)
+        get() = p.getLong("last_ok_at", 0)
+        set(v) = p.edit().putLong("last_ok_at", v).apply()
 
     companion object {
         /** Synced data: Android/data/<app>/files/footage (same tree as the Pi's footage/). */
         fun footage(c: Context) = File(c.getExternalFilesDir(null), "footage")
+        /** Debug builds: data from the mock camera, kept apart so fake GPS never mixes into real GPX. */
+        fun footageMock(c: Context) = File(c.getExternalFilesDir(null), "footage-mock")
     }
 }
 
@@ -50,6 +69,14 @@ object AppLog {
 
     fun read(c: Context): String = file(c).takeIf { it.exists() }?.readText() ?: ""
     fun clear(c: Context) { file(c).delete() }
+}
+
+/** Live sync state for the UI (the home screen polls it). Platform-free on purpose. */
+object SyncStatus {
+    @Volatile var running = false
+    @Volatile var phase = ""                // "Joining camera", "GPS", "Photos", ...
+    @Volatile var done = 0
+    @Volatile var total = 0                 // 0 = no count yet (indeterminate)
 }
 
 /** Camera file server (see DESIGN.md §1.4). */

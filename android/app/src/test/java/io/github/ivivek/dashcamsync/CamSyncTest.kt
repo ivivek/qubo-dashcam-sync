@@ -54,7 +54,12 @@ class CamSyncTest {
         assertTrue(state.contains("\"done_dirs\": [\""))
         assertTrue(state.contains("\"photo_done_dirs\": [\""))
 
-        // 4. fresh folder, GPS only, short limit: GPS still arrives first
+        // 4. cancelled from the start: stops at once, says so
+        val rc = CamSync(url, Files.createTempDirectory("camsync").toFile(), open, cancelled = { true }).run(60_000)
+        assertTrue(rc.cancelled)
+        assertTrue(rc.summary().startsWith("⏹"))
+
+        // 5. fresh folder, GPS only, short limit: GPS still arrives first
         val dest2 = Files.createTempDirectory("camsync").toFile()
         val r3 = sync(dest2, 60_000, photos = false)
         assertEquals(5, r3.gpsFiles)

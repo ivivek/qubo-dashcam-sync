@@ -63,8 +63,11 @@ known about the camera (ports, SD card layout, GPS format, timing).
 
 ### Android app (`android/`)
 
-- Kotlin, Android 10+ (`minSdk 29`), **platform APIs only**: no AndroidX or other libraries. JUnit
-  is used only for the JVM tests.
+- Kotlin, Android 10+ (`minSdk 29`).
+  - Screens (`MainActivity`, `Ui.kt`, `CameraTools`) use Jetpack Compose + Material 3.
+  - The sync path (`CamSync`, `SyncService`, `TapActivity`, `Common.kt`) uses **platform APIs only**.
+    Keep it that way.
+  - JUnit is used only for the JVM tests.
 - Build with `bash android/build.sh build|install|test`.
 - Flow: NFC tag → `TapActivity` (invisible; stays open until the Wi-Fi join finishes, because
   Android only handles an app's Wi-Fi request while the app is in the foreground) →
@@ -82,6 +85,10 @@ known about the camera (ports, SD card layout, GPS format, timing).
     without the extra syncs;
   - mock data goes to `footage-mock/` and must never mix with real data (GPX files are built
     from every GPS file of a day).
+- UI state that the service writes (`SyncStatus`, last result in `Prefs`) is polled by the screens
+  every 500 ms. No shared Compose state in the sync path.
+- Screenshots via `adb exec-out screencap` are OK for Home and Settings, but not for the Setup screen:
+  it shows the camera SSID, which contains the MAC.
 - Logs (`AppLog`, the notifications) show counts and status only: never the camera MAC/BSSID,
   coordinates or file contents.
 - The app log can be read with `adb shell run-as io.github.ivivek.dashcamsync cat files/log.txt`.

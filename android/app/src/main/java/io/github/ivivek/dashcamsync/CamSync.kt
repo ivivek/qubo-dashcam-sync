@@ -20,7 +20,8 @@ class CamSync(
     private val dest: File,
     private val open: (URL) -> HttpURLConnection,        // over the camera network on the phone
     private val log: (String) -> Unit = {},
-    private val progress: (String) -> Unit = {},
+    private val progress: (phase: String, done: Int, total: Int) -> Unit = { _, _, _ -> },
+    private val cancelled: () -> Boolean = { false },
 ) {
     companion object {
         const val ROOT = "/HERO_IOTG/"
@@ -49,6 +50,7 @@ class CamSync(
         var bytes = 0L
         var failed = 0
         var timedOut = false
+        var cancelled = false
         var secs = 0.0
         var error: String? = null
         val gpxDays = sortedSetOf<String>()
@@ -62,12 +64,13 @@ class CamSync(
             parts += "%.0f s".format(Locale.US, secs)
             val head = when {
                 error != null -> "❌ $error"
+                cancelled -> "⏹ Cancelled"
                 gpsFiles == 0 && photos == 0 && !timedOut && failed == 0 -> "✅ Up to date"
                 timedOut || failed > 0 -> "⚠️ Partial"
                 else -> "✅ Synced"
             }
             val tail = mutableListOf<String>()
-            if (timedOut) tail += if (photosLeft > 0) "time limit, $photosLeft photos left for next tap"
+            if (timedOut && !cancelled) tail += if (photosLeft > 0) "time limit, $photosLeft photos left for next tap"
                                   else "time limit, rest next tap"
             if (failed > 0) tail += "$failed failed, retried next tap"
             return (listOf(head) + parts).joinToString(" · ") +
@@ -86,7 +89,8 @@ class CamSync(
 
     private fun timeLeft() = deadline - System.nanoTime()
     private fun outOfTime(): Boolean {
-        if (timeLeft() <= 0) r.timedOut = true
+        if (cancelled()) r.cancelled = true
+        if (r.cancelled || timeLeft() <= 0) r.timedOut = true
         return r.timedOut
     }
 
@@ -94,6 +98,7 @@ class CamSync(
         val t0 = System.nanoTime()
         deadline = t0 + timeLimitMs * 1_000_000
         loadState()
+        progress("Reading card", 0, 0)
         try {
             val devs = list(ROOT)?.filter { it.path.endsWith("/") }
                 ?: throw IOException("card folder not found")
@@ -134,7 +139,7 @@ class CamSync(
         val ordered = files.sortedByDescending(epoch)      // the trip that just ended first
         for ((i, f) in ordered.withIndex()) {
             if (outOfTime()) break
-            progress("GPS ${i + 1}/${ordered.size}")
+            progress("GPS", i, ordered.size)
             gpsFile(f, older = epoch(f) < newest)
         }
         // A day folder is finished once every GPS file in it is closed (and it isn't the newest day).
@@ -203,7 +208,7 @@ class CamSync(
                 r.photosLeft = todo.size - i
                 break
             }
-            progress("Photos ${i + 1}/${todo.size}")
+            progress("Photos", i, todo.size)
             try {
                 r.bytes += download(item.second, local(item.second))
                 r.photos++

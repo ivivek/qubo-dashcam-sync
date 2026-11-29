@@ -1,13 +1,18 @@
 # CLAUDE.md
 
-Qubo GPS dashcam → Raspberry Pi garage sync. See README.md for usage and DESIGN.md for everything
+Qubo GPS dashcam sync without the Qubo app. Two setups:
+- a Raspberry Pi garage watcher (`car_watch.py` + `sync.py`), working today;
+- an Android app (`android/`) that syncs on an NFC tap. It's meant to replace the Pi.
+
+See README.md for usage and DESIGN.md for everything
 known about the camera (ports, SD card layout, GPS format, timing).
 
 ## Privacy: hard rules
 
 - **Never read raw dashcam data**: no GPS coordinates, image or video frames, `.gps`/`.gpx`
   contents, or the binary state files.
-  - Applies to `footage/`, `explore-*/`, and any synced copy on the Pi or laptop.
+  - Applies to `footage/`, `explore-*/`, and any synced copy on the Pi, laptop or phone
+    (`Android/data/io.github.ivivek.dashcamsync/files/footage/`).
   - Read only aggregate or sanitized output: counts, sizes, file names, status lines.
   - These folders are already in the global Read/Edit deny list. Don't get around that with
     `cat`/`head`/`python -c` either.
@@ -19,6 +24,7 @@ known about the camera (ports, SD card layout, GPS format, timing).
 - **Nothing personal goes into the repo.** Before every commit, `git grep --cached` for:
   - the camera MAC/SSID (use `<MAC>` / `AA:BB:CC:DD:EE:FF`);
   - the Pi hostname, home IPs (`192.168.0.x`), usernames and emails;
+  - the user's own devices (phone model, Android version): write generic results instead;
   - real recording timestamps and timezone. Use made-up examples, e.g. `01-Jan-2026 10:00`.
 
   Host-specific details live in `CLAUDE.local.md` (git-ignored).
@@ -33,7 +39,8 @@ known about the camera (ports, SD card layout, GPS format, timing).
   camera is only on with the car's ignition. Test against the **mock camera** `tools/mockcam.py` instead:
   - a local `http.server` that serves the "Index of" HTML format (see DESIGN.md §1.4);
   - Range/HEAD support;
-  - synthetic files only: fake MP4 boxes `ftyp`+`mdat`(+`moov`), dummy `.gps`;
+  - synthetic files only: fake MP4 boxes `ftyp`+`mdat`(+`moov`), `.gps` with made-up coordinates
+    (one file grows while the mock runs), fake timelapse/event JPEGs;
   - run it on a high port (e.g. 18091) and pass `127.0.0.1:18091` as the camera address.
 
 ## Code conventions
@@ -54,6 +61,32 @@ known about the camera (ports, SD card layout, GPS format, timing).
   downloads by clip start time (`VIDEO_<local>_<epoch-ms>.mp4`).
 - Runtime files: `state/` (watcher) and `DEST` (`footage/`). Both are git-ignored.
 
+### Android app (`android/`)
+
+- Kotlin, Android 10+ (`minSdk 29`), **platform APIs only**: no AndroidX or other libraries. JUnit
+  is used only for the JVM tests.
+- Build with `bash android/build.sh build|install|test`.
+- Flow: NFC tag → `TapActivity` (invisible; stays open until the Wi-Fi join finishes, because
+  Android only handles an app's Wi-Fi request while the app is in the foreground) →
+  `SyncService` (foreground service) → camera network via `WifiNetworkSpecifier`, with traffic sent
+  over that network only → `CamSync` → release the network → notification.
+- `CamSync.kt` is the sync logic: a port of `sync.py`'s GPS and photo parts, with the same folder
+  tree and `.sync_state.json` keys.
+  - Keep it free of `android.*` imports so it runs in JVM tests.
+  - Behaviour changes to the GPS logic should match `sync.py`.
+- Tests: `python3 tools/mockcam.py 18091 &`, then `MOCK_URL=http://127.0.0.1:18091 bash android/build.sh test`.
+- On the phone, debug builds only:
+  - `adb reverse tcp:18091 tcp:18091`;
+  - `adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock 127.0.0.1:18091`
+    switches to the mock camera (`--es mock '""'` switches back), and starting `TapActivity`
+    without the extra syncs;
+  - mock data goes to `footage-mock/` and must never mix with real data (GPX files are built
+    from every GPS file of a day).
+- Logs (`AppLog`, the notifications) show counts and status only: never the camera MAC/BSSID,
+  coordinates or file contents.
+- The app log can be read with `adb shell run-as io.github.ivivek.dashcamsync cat files/log.txt`.
+  Its data folder can be listed via adb (names and sizes only), but never read the files in it.
+
 ## Workflow
 
 - **Commit or push only when asked.** Commit as the repo's local identity, which is already set.
@@ -61,5 +94,9 @@ known about the camera (ports, SD card layout, GPS format, timing).
   the service. Exact commands are in `CLAUDE.local.md`.
 - **Commands for the user:** short single lines, or a script plus `bash script.sh`. No heredocs.
 - **Status:** the Pi-on-Ethernet setup is tested. The Wi-Fi-only Pi, a second Wi-Fi adapter, real
-  drive timing and clip fetching from the real camera are not tested yet. Keep README's "Tested
-  setups" honest.
+  drive timing and clip fetching from the real camera are not tested yet.
+  - Android, tested on one phone: tap → join → list the card works. The full sync is tested only
+    against the mock camera.
+  - The NFC tap needs the phone unlocked on phones without a lock-screen NFC setting.
+  - Unclear: whether pairing removes the "Connect?" popup.
+  - Keep README's "Tested setups" honest.

@@ -289,7 +289,9 @@ def summarize(before_files, after_files, before_pts, after_pts, t_start, t_end, 
                 dist += d
     fmt = lambda ms: time.strftime("%d %b %H:%M", time.localtime(ms / 1000))  # noqa: E731
 
-    lines = [f"🚗 Dashcam sync done ({time.strftime('%H:%M', time.localtime(t_start))}–"
+    synced = new_t or any(n for n, _ in new.values())
+    lines = [f"🚗 Dashcam {'sync done' if synced else 'session - nothing synced'} "
+             f"({time.strftime('%H:%M', time.localtime(t_start))}–"
              f"{time.strftime('%H:%M', time.localtime(t_end))}, {int(t_end - t_start)} s, {passes} pass{'es' if passes != 1 else ''})"]
     if new_t:
         lines.append(f"📍 GPS: +{len(new_t)} points ({len(good)} with fix), "
@@ -297,8 +299,10 @@ def summarize(before_files, after_files, before_pts, after_pts, t_start, t_end, 
     else:
         lines.append("📍 GPS: no new points")
     lines.append(f"🖼 Photos: +{new['photo'][0]} ({human(new['photo'][1])})")
-    lines.append(f"🎞 Video: +{new['video'][0]} ({human(new['video'][1])})"
-                 if "--video" in C["SYNC_ARGS"] else "🎞 Video: not synced (disabled)")
+    if new["video"][0] or "--video" in C["SYNC_ARGS"]:
+        lines.append(f"🎞 Video: +{new['video'][0]} ({human(new['video'][1])})")
+    else:
+        lines.append("🎞 Video: only requested clips")
     total = sum(after_files.values())
     st = os.statvfs(C["DEST"])
     lines.append(f"💾 Stored: {human(total)}, disk free {human(st.f_bavail * st.f_frsize)}")
@@ -501,9 +505,10 @@ def remember_speed(nbytes, secs):
 
 
 def clip_eta(items):
-    """(MB still to download, seconds) for pending requests."""
-    n = sum((i["total"] - i["got"]) if i["total"] else clips.est_clips(i) for i in items)
-    mb = n * clips.CLIP_MB
+    """(MB still to download, seconds) for pending requests. Uses the real clip sizes
+    from an earlier attempt when known, else CLIP_MB per expected clip."""
+    mb = sum(max(i["need_mb"] - i.get("have_mb", 0), 0) if i.get("need_mb")
+             else clips.est_clips(i) * clips.CLIP_MB for i in items)
     return mb, mb / camera_speed()
 
 
@@ -552,15 +557,19 @@ def clip_round(env, attempted):
     by_id = {w["id"]: w["clips"] for w in res["windows"]}
     newest, oldest = res["newest_ms"], res["oldest_ms"] or res["oldest_day_ms"]
     count = {"ready": 0, "missing": 0, "pending": 0}
+    failed = sum(c["state"] in ("failed", "partial") for w in res["windows"] for c in w["clips"])
     for item in items:
         found = by_id.get(item["id"], [])
         got = [c for c in found if c["state"] == "done"]
         mb = sum(c["bytes"] for c in got) / 1e6
+        progress = dict(have_mb=sum(c["bytes"] for c in found) / 1e6,
+                        need_mb=sum(c["remote_bytes"] for c in found) / 1e6)
         closed = newest is not None and newest > clips.window(item)[1]   # nothing still recording
         label = f' "{item["label"]}"' if item["label"] else ""
         if closed and found and len(got) == len(found):
             folder = link_clip_folder(item, [c["local"] for c in got])
-            STORE.update(item["id"], status="ready", got=len(got), total=len(found), mb=mb, folder=folder)
+            STORE.update(item["id"], status="ready", got=len(got), total=len(found), mb=mb,
+                         folder=folder, **progress)
             count["ready"] += 1
             text = (f"✅ {clock(time.time())} Clip #{item['id']} ready ({clips.fmt_window(item)}{label}): "
                     f"{len(got)} files, {mb:.0f} MB → {folder}")
@@ -572,13 +581,15 @@ def clip_round(env, attempted):
             count["missing"] += 1
             text = f"⚠️ {clock(time.time())} Clip #{item['id']} not available ({clips.fmt_window(item)}{label}): {reason}"
         else:
-            STORE.update(item["id"], got=len(got), total=len(found), mb=mb, recording=not closed)
+            STORE.update(item["id"], got=len(got), total=len(found), mb=mb, recording=not closed,
+                         **progress)
             count["pending"] += 1
             continue
         if not STORE.pending():
             text += "\nAll requested clips done - OK to switch off."
         event("action", text)
-    log(f"clip pass: {'ok' if ok else 'FAILED'} in {took:.1f}s - {len(items)} request(s): "
+    status = "FAILED" if not ok else f"{failed} download(s) incomplete" if failed else "ok"
+    log(f"clip pass: {status} in {took:.1f}s - {len(items)} request(s): "
         f"{count['ready']} ready, {count['missing']} not available, {count['pending']} pending, "
         f"{human(res['bytes'])}" + (f" - {err}" if err else ""))
 
@@ -589,7 +600,8 @@ def clip_leftovers(attempted):
         if item["id"] not in attempted:
             continue
         progress = ("the camera was still recording that time" if item.get("recording")
-                    else f"{item['got']} of {item['total']} clips downloaded")
+                    else f"{item['got']} of {item['total']} clips downloaded "
+                         f"({item.get('have_mb', 0):.1f} of ~{item.get('need_mb', 0):.0f} MB)")
         event("action", f"⏳ Clip #{item['id']} ({clips.fmt_window(item)}): {progress} - "
                         f"finishes next time the car is home.")
 
@@ -602,7 +614,8 @@ def run_session(t_detect, t_last_absent):
     if due and once_per("clip-due", 600):
         mb, secs = clip_eta(due)
         event("action", f"🎬 {clock(t_detect)} Clip {', '.join('#' + str(i['id']) for i in due)} due: "
-                        f"keep the ignition ON {fmt_dur(secs + 20)} (~{mb:.0f} MB). "
+                        f"keep the ignition ON {fmt_dur(secs + 20)} "
+                        f"(~{mb:.0f} MB at {camera_speed():.2f} MB/s). "
                         f"I'll send ✅ when it's safe to switch off.")
     attempted = set()
     before_files, before_pts = file_snapshot(), read_points()
@@ -631,7 +644,6 @@ def run_session(t_detect, t_last_absent):
         env = dict(os.environ, DASHCAM_DEST=C["DEST"])
         while camera_reachable():
             passes += 1
-            clip_round(env, attempted)                # requested clips first
             pts_before = len(read_points())
             ok, stats, err, took = run_sync_pass(env)
             new_pts = len(read_points()) - pts_before
@@ -654,6 +666,7 @@ def run_session(t_detect, t_last_absent):
                     break
             else:
                 last_err = None
+            clip_round(env, attempted)                # after GPS: GPS takes seconds, clips minutes
             time.sleep(int(C["RESYNC_INTERVAL"]))
         log("camera gone -> session end")
     finally:

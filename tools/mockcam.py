@@ -8,13 +8,17 @@ camera on :8080. Contents (relative to start time):
   yesterday: 20 one-minute clips starting 10 min before now-24h
   today:     the last 30 min of clips; the newest is "still recording" (no moov)
   one dummy .gps file
+MOCK_NOW=epoch (env): fixed "now", so a restarted mock serves the same files.
+MOCK_CUT=N (env): drop the connection after N bytes of each video, like a weak link.
 """
 import http.server
+import os
 import struct
 import sys
 import time
 
-NOW = time.time()
+NOW = float(os.environ.get("MOCK_NOW", time.time()))   # fixed NOW = same files after restart
+CUT = int(os.environ.get("MOCK_CUT", 0))
 DEV = "/HERO_IOTG/AA_BB_CC_DD_EE_FF/"
 FILES = {}          # path -> bytes
 
@@ -41,6 +45,11 @@ add_clips(NOW - 1800, 30, recording_last=True)
 FILES[f"{DEV}Recordings/{time.strftime('%d-%b-%Y')}/GPS/G_{int(NOW * 1000)}.gps"] = b"T-0\n"
 
 
+def human(path):
+    n = len(FILES.get(path, b""))
+    return "-" if path.endswith("/") else f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.1f}k" if n >= 1e3 else str(n)
+
+
 def listing(path):
     kids = set()
     for p in FILES:
@@ -51,7 +60,7 @@ def listing(path):
         return None
     rows = [f'<tr><td><a href="{path}..">..</a></td><td>&nbsp;-</td><td>&nbsp;-</td></tr>']
     rows += [f'<tr><td><a href="{k}">{k.rstrip("/").rsplit("/", 1)[-1]}</a></td>'
-             f'<td>&nbsp;01-Jan-2026 10:00</td><td>&nbsp;&nbsp;1M</td></tr>' for k in sorted(kids)]
+             f'<td>&nbsp;01-Jan-2026 10:00</td><td>&nbsp;&nbsp;{human(k)}</td></tr>' for k in sorted(kids)]
     return ("<html><body><table>" + "".join(rows) + "</table></body></html>").encode()
 
 
@@ -83,6 +92,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         if not head:
+            if CUT and self.path.endswith(".mp4") and len(data) > CUT:
+                self.wfile.write(data[:CUT])        # weak link: connection drops mid-file
+                self.close_connection = True
+                return
             self.wfile.write(data)
 
     def do_GET(self):

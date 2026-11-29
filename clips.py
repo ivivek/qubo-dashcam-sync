@@ -14,7 +14,8 @@ import time
 DEFAULT_HALF_S = 60          # `clip 08:42` -> about ±1 min
 MAX_DURATION_S = 30 * 60     # `clip 08:42 500m` is capped at 30 min
 EDGE_S = 30                  # extra lead-in so an event at a clip boundary is covered
-CLIP_MB = 4.4                # median clip size (60 s, HEVC 1080p)
+CLIP_MB = 40                 # guess per 60 s clip while driving (a parked clip is ~4.4 MB;
+                             # real sizes come from the camera listing once seen)
 
 HELP = ("Commands:\n"
         "clip - the moment you send it\n"

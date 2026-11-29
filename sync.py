@@ -78,6 +78,17 @@ MEDIA_DIR = re.compile(r"/(Timelapse|Images)/")
 REC_DATE_DIR = re.compile(r"/Recordings/[^/]+/$")
 
 
+SIZES = {}                                          # path -> approx bytes from the listing
+
+
+def listed_bytes(text):
+    """Listing size column ('344', '2.1k', '43M') -> approx bytes."""
+    m = re.match(r"([\d.]+)\s*([kKMG]?)", text.strip())
+    if not m:
+        return 0
+    return int(float(m.group(1)) * {"": 1, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}[m.group(2)])
+
+
 def list_dir(path):
     """Full paths in a camera folder (folders end in '/'), or None if it doesn't exist."""
     print(f"  listing {path[len(ROOT):] or '/'}")
@@ -93,12 +104,13 @@ def list_dir(path):
     if time.time() - t0 > 3:
         print(f"    slow listing: {time.time() - t0:.1f} s, {len(html) // 1024} kB")
     entries = []
-    for href, _mod, _size in ROW.findall(html):
+    for href, _mod, size in ROW.findall(html):
         if href.endswith("/.."):
             continue
         full = href if href.startswith("/") else path + href
         if full.startswith(path) and full != path:
             entries.append(full)
+            SIZES[full] = listed_bytes(size)
     return entries
 
 
@@ -374,10 +386,12 @@ def clip_pass(windows_file):
                     state[remote] = "recording"         # finished on a later pass/session
                 else:
                     os.makedirs(os.path.dirname(local), exist_ok=True)
-                    print(f"  {os.path.basename(local)}  downloading")
+                    print(f"  {os.path.basename(local)}  downloading (~{human(SIZES.get(remote, 0))})")
+                    part = local + ".part"
+                    had = os.path.getsize(part) if os.path.exists(part) else 0
                     try:
                         size, dt = download(remote, local)
-                        nbytes += size
+                        nbytes += size - had                  # only what arrived this time
                         if mp4_complete(local + ".part") or remote_size(remote) == size:
                             # complete, or the camera never wrote an index (power cut): keep as is
                             os.replace(local + ".part", local)
@@ -387,11 +401,15 @@ def clip_pass(windows_file):
                             state[remote] = "partial"
                             print("    incomplete, resumes next pass")
                     except Exception as e:
-                        state[remote] = "failed"
+                        state[remote] = "failed"            # .part is kept: resumes next time
+                        nbytes += (os.path.getsize(part) if os.path.exists(part) else 0) - had
                         print(f"    FAIL: {e}")
-            size = os.path.getsize(local) if os.path.exists(local) else 0
+            part = local + ".part"
+            size = (os.path.getsize(local) if os.path.exists(local)
+                    else os.path.getsize(part) if os.path.exists(part) else 0)
             out.append({"remote": remote, "local": remote[len(ROOT):], "start_ms": clips[remote],
-                        "state": state[remote], "bytes": size})
+                        "state": state[remote], "bytes": size,
+                        "remote_bytes": max(SIZES.get(remote, 0), size if state[remote] == "done" else 0)})
         result["windows"].append({"id": w["id"], "clips": out})
     result.update(bytes=nbytes, secs=round(time.time() - t0, 1))
     print("clips-result:", json.dumps(result))

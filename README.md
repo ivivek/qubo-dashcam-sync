@@ -98,9 +98,12 @@ traffic violation, wildlife on the road, …), message the bot:
 
 1. The Pi replies straight away with the time it understood. Requests go into
    `state/wanted_clips.json`.
-2. When the car is next home, the Pi sends **🎬 Clip #3 due: keep the ignition ON ~1 min**. The
+2. When the car is next home, the Pi sends **🎬 Clip #3 due: keep the ignition ON ~N min**, with
+   the time estimated from the real clip sizes and your measured camera speed. The
    requested clips are fetched before the GPS sync, and only clips whose start time falls in the
-   window are downloaded (~4.4 MB per minute of video).
+   window are downloaded. A driving clip is **~40 MB per minute** (parked footage is ~4.4 MB), so a
+   default 3-clip request is ~120 MB: several minutes even on a good link. GPS syncs first,
+   because it takes seconds.
 3. You then get one of:
    - **✅ ready**, with the folder, plus "OK to switch off" once nothing is left;
    - **⚠️ not available**, if the car was off then or the camera has already overwritten that time;

@@ -152,7 +152,7 @@ live-view path on 554 (every guess → 400).
 |---|---|
 | Clip length | 60 s (loop recording) |
 | Codec | **HEVC/H.265** 1920×1080 @ 30 fps + AAC audio |
-| Size | 3.4–6.6 MB per clip, ~4.4 MB median, ~580 kbps → **~260 MB/hour** |
+| Size | Parked: 3.4–6.6 MB per clip, ~4.4 MB median (~580 kbps). **Driving: ~43 MB per clip** (~5.7 Mbps, measured on a real driving clip) → roughly **2.5 GB per driving hour** |
 | MP4 layout | `ftyp` (24 B, brands `isom`/`mp42`) → `free` (136 B) → `mdat` @160 → `moov` **at end** |
 | In-progress clip | newest `VIDEO_*` has no `moov` yet → unplayable/partial; always skip it |
 | Images | 640×480 JPEG: timelapse every ~12.3 s while powered; `EVENT_*` on events |

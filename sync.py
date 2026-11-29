@@ -69,7 +69,7 @@ class Progress:
             print(line)
 
 
-def get(url, headers=None, timeout=30):
+def get(url, headers=None, timeout=15):        # short: a dead link should fail fast
     return urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}),
                                   timeout=timeout)
 
@@ -163,7 +163,7 @@ def download(remote, local):
     hdr = {"Range": f"bytes={have}-"} if have else {}
     t0 = time.time()
     try:
-        r = get(BASE + urllib.parse.quote(remote), hdr, timeout=60)
+        r = get(BASE + urllib.parse.quote(remote), hdr, timeout=15)   # per read, not per file
     except urllib.error.HTTPError as e:
         if e.code == 416:                      # nothing new past what we have
             return have, 0.0

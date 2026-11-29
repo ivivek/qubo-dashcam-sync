@@ -33,6 +33,13 @@ car arrives / leaves  ->  Pi sees "DashCam GPS_<MAC>" Wi-Fi  ->  join  ->  sync 
     default route);
   - re-runs `sync.py` while the camera is reachable;
   - queues Telegram messages and sends them once internet is available.
+  - logs the link quality:
+    - signal % and channel when the camera is detected;
+    - live dBm and bitrate on every pass;
+    - a 📶 line in the summary.
+
+    Rough guide: better than −65 dBm is good, −65 to −75 dBm is borderline, and worse than
+    −75 dBm is too weak for video.
 
 Rough data per driving hour: GPS ~200 kB, photos ~6.5 MB, video ~260 MB. The camera serves about
 0.1–0.5 MB/s, so GPS and photos fit in the garage window. Video does not (see DESIGN.md §2.9).

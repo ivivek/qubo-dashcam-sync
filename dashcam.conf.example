@@ -30,6 +30,12 @@ COOLDOWN=180
 RETRY_COOLDOWN=20
 # after joining, wait this long for the camera's file server (it starts after its Wi-Fi)
 CAM_BOOT_WAIT=45
+# keep retrying the join for this long (each attempt ~10 s, restarted right away)
+JOIN_TIMEOUT=60
+# car arriving: join at once if signal >= JOIN_SIGNAL %, else re-scan while the signal
+# is still rising, up to SETTLE_MAX s (joins at the edge of range fail and cause pauses)
+JOIN_SIGNAL=50
+SETTLE_MAX=12
 
 # --- Telegram ---
 # Create a bot with @BotFather -> token. Send the bot any message, then open

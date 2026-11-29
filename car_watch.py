@@ -54,6 +54,9 @@ def load_conf():
         "COOLDOWN": "180",             # s to ignore the camera after a session (flapping signal)
         "RETRY_COOLDOWN": "20",        # s before retrying after a failed session (camera booting)
         "CAM_BOOT_WAIT": "45",         # s to wait for the file server after joining
+        "JOIN_TIMEOUT": "60",          # s of join attempts before giving up
+        "JOIN_SIGNAL": "50",           # % - join right away at or above this signal
+        "SETTLE_MAX": "12",            # s to wait for a rising signal before joining anyway
         "DEST_OWNER": "",              # e.g. pi:pi - chown synced files (service runs as root)
     }
     path = os.path.join(HERE, "dashcam.conf")
@@ -85,16 +88,60 @@ def log(*a):
 
 
 def sh(*cmd, timeout=60):
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return 127, f"{cmd[0]}: command not found"
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
 # ------------------------------------------------------------------ Wi-Fi
 def camera_visible():
-    rc, out = sh("nmcli", "-t", "-f", "SSID", "dev", "wifi", "list",
+    """Scan. Returns {"signal": %, "chan": n} if the camera is in range, else None."""
+    rc, out = sh("nmcli", "-t", "-f", "SSID,SIGNAL,CHAN", "dev", "wifi", "list",
                  "ifname", C["CAM_IFACE"], "--rescan", "yes", timeout=30)
-    ssids = {s.replace("\\:", ":") for s in out.splitlines()}
-    return C["CAM_SSID"] in ssids
+    best = None
+    for line in out.splitlines():
+        ssid, _, rest = line.rpartition(":")          # SIGNAL and CHAN never contain ':'
+        ssid, _, signal = ssid.rpartition(":")
+        if ssid.replace("\\:", ":") == C["CAM_SSID"] and signal.isdigit():
+            if best is None or int(signal) > best["signal"]:
+                best = {"signal": int(signal), "chan": rest}
+    return best
+
+
+IW = shutil.which("iw") or "/usr/sbin/iw"
+LINK = {}                                           # this session's link stats, for the summary
+
+
+def link_quality():
+    """Live link to the camera: (dBm, Mbit/s), or (None, None) if unknown."""
+    rc, out = sh(IW, "dev", C["CAM_IFACE"], "link", timeout=10)
+    dbm = re.search(r"signal:\s*(-?\d+)\s*dBm", out)
+    rate = re.search(r"tx bitrate:\s*([\d.]+)\s*MBit/s", out)
+    return (int(dbm.group(1)) if dbm else None, float(rate.group(1)) if rate else None)
+
+
+def link_note():
+    """Measure the link now, remember it for the summary, return ' - link -71 dBm 26 Mbit/s'."""
+    dbm, rate = link_quality()
+    if dbm is None:
+        return ""
+    LINK.setdefault("dbm", []).append(dbm)
+    return f" - link {dbm} dBm" + (f" {rate:g} Mbit/s" if rate else "")
+
+
+def link_summary():
+    """'📶 signal 42% ch 6 · -78…-69 dBm · clips 0.02 MB/s' for the session summary."""
+    parts = []
+    if LINK.get("scan"):
+        parts.append(f"signal {LINK['scan']['signal']}% ch {LINK['scan']['chan']}")
+    if LINK.get("dbm"):
+        lo, hi = min(LINK["dbm"]), max(LINK["dbm"])
+        parts.append(f"{lo} dBm" if lo == hi else f"{lo}…{hi} dBm")
+    if LINK.get("secs"):
+        parts.append(f"clips {LINK['bytes'] / 1e6 / LINK['secs']:.2f} MB/s")
+    return "📶 " + " · ".join(parts) if parts else ""
 
 
 def active_connection(iface):
@@ -112,7 +159,9 @@ def ensure_profile():
                 "802-11-wireless.ssid", C["CAM_SSID"],
                 "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", C["CAM_PASSWORD"],
                 "ipv4.never-default", "yes", "ipv4.ignore-auto-dns", "yes",
-                "ipv6.method", "ignore", "connection.autoconnect", "no"]
+                "ipv6.method", "ignore", "connection.autoconnect", "no",
+                # Wi-Fi power saving (on by default on the Pi) badly cuts throughput on weak links
+                "802-11-wireless.powersave", "2"]
     if C["CAM_STATIC_IP"]:        # skip DHCP: faster, and works when the camera's DHCP is flaky
         settings += ["ipv4.method", "manual", "ipv4.addresses", f"{C['CAM_STATIC_IP']}/24",
                      "ipv4.gateway", ""]
@@ -129,21 +178,46 @@ def ensure_profile():
         raise RuntimeError(f"nmcli con modify failed: {out}")
 
 
+def wait_for_signal(scan):
+    """Car arriving: the signal is still rising. Joining at the edge of range fails, and
+    each failure makes wpa_supplicant pause 10-20 s - so re-scan until the signal is good
+    (>= JOIN_SIGNAL %) or stops rising, for at most SETTLE_MAX s."""
+    seen = [scan["signal"]] if scan else []
+    t0 = time.time()
+    while seen and seen[-1] < int(C["JOIN_SIGNAL"]) and time.time() - t0 < int(C["SETTLE_MAX"]):
+        time.sleep(2)
+        now = camera_visible()
+        if not now:
+            break
+        seen.append(now["signal"])
+        if len(seen) >= 3 and seen[-1] <= seen[-2] <= seen[-3]:   # no longer improving
+            break
+    if len(seen) > 1:
+        log(f"signal {' -> '.join(f'{s}%' for s in seen)} over {time.time() - t0:.0f} s, joining")
+        LINK["scan"] = dict(LINK.get("scan") or {}, signal=seen[-1])
+
+
 def connect_camera():
+    """Short activation attempts, restarted right away: a new activation resets
+    wpa_supplicant's back-off after failed associations (it waited 10 s, then 20 s)."""
     ensure_profile()
-    for attempt in range(1, 4):
+    t_start, attempt = time.time(), 0
+    while time.time() - t_start < int(C["JOIN_TIMEOUT"]):
+        attempt += 1
         t0 = time.time()
-        rc, out = sh("nmcli", "--wait", "30", "con", "up", NM_PROFILE,
-                     "ifname", C["CAM_IFACE"], timeout=40)
+        rc, out = sh("nmcli", "--wait", "10", "con", "up", NM_PROFILE,
+                     "ifname", C["CAM_IFACE"], timeout=20)
         if rc == 0:
-            log(f"joined camera Wi-Fi in {time.time() - t0:.1f} s")
+            sh(IW, "dev", C["CAM_IFACE"], "set", "power_save", "off")   # also off in the profile
+            log(f"joined camera Wi-Fi in {time.time() - t_start:.1f} s "
+                f"(attempt {attempt}){link_note()}")
             return True
         reason = out.splitlines()[0] if out else f"exit {rc}"
         log(f"connect attempt {attempt} failed after {time.time() - t0:.0f} s: {reason[-200:]}")
         LAST_CONNECT_ERROR[0] = reason[-150:]
         if "could not be found" in out:                # camera gone (ignition off / out of range)
             break
-        time.sleep(3)
+        time.sleep(1)
     return False
 
 
@@ -306,6 +380,8 @@ def summarize(before_files, after_files, before_pts, after_pts, t_start, t_end, 
     total = sum(after_files.values())
     st = os.statvfs(C["DEST"])
     lines.append(f"💾 Stored: {human(total)}, disk free {human(st.f_bavail * st.f_frsize)}")
+    if link_summary():
+        lines.append(link_summary())
     if errors:
         lines.append("⚠️ " + "; ".join(errors[-3:]))
     return "\n".join(lines)
@@ -443,6 +519,25 @@ def clock(t):
 
 
 LAST_OUTPUT = []
+WATCH_LINK = False                                  # set during a session (after joining)
+
+
+def wifi_connected():
+    rc, out = sh("nmcli", "-t", "-f", "GENERAL.STATE", "dev", "show", C["CAM_IFACE"], timeout=10)
+    return rc != 0 or "(connected)" in out          # can't tell -> assume connected
+
+
+def watch_link(p, lost):
+    """While sync.py runs: if the Wi-Fi link drops (camera switched off), stop it within
+    seconds instead of sitting through read timeouts."""
+    misses = 0
+    while p.poll() is None:
+        time.sleep(3)
+        misses = 0 if wifi_connected() else misses + 1
+        if misses >= 2 and p.poll() is None:
+            lost.append(1)
+            p.kill()
+            return
 
 
 def run_sync_pass(env, args=None, logname="last_sync.log"):
@@ -453,9 +548,11 @@ def run_sync_pass(env, args=None, logname="last_sync.log"):
     p = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "sync.py"), C["CAM_IP"],
                           *args], env=env, text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    timed_out = []
+    timed_out, lost = [], []
     timer = threading.Timer(int(C["SYNC_TIMEOUT"]), lambda: (timed_out.append(1), p.kill()))
     timer.start()
+    if WATCH_LINK:
+        threading.Thread(target=watch_link, args=(p, lost), daemon=True).start()
     lines = []
     last_note = time.time()
     for line in p.stdout:                            # full output -> state/last_sync.log only
@@ -469,6 +566,8 @@ def run_sync_pass(env, args=None, logname="last_sync.log"):
     LAST_OUTPUT[:] = lines
     with open(os.path.join(STATE_DIR, logname), "w") as f:
         f.write("\n".join(lines) + "\n")
+    if lost:
+        return False, {}, "Wi-Fi link to camera lost", time.time() - t0
     if timed_out:
         return False, {}, f"timed out after {C['SYNC_TIMEOUT']} s", time.time() - t0
     stats = {}
@@ -554,6 +653,9 @@ def clip_round(env, attempted):
         log(f"clip pass FAILED in {took:.1f}s - {err or 'no result'}")
         return
     remember_speed(res["bytes"], res["secs"])
+    if res["secs"] > 0:
+        LINK["bytes"] = LINK.get("bytes", 0) + res["bytes"]
+        LINK["secs"] = LINK.get("secs", 0) + res["secs"]
     by_id = {w["id"]: w["clips"] for w in res["windows"]}
     newest, oldest = res["newest_ms"], res["oldest_ms"] or res["oldest_day_ms"]
     count = {"ready": 0, "missing": 0, "pending": 0}
@@ -591,7 +693,8 @@ def clip_round(env, attempted):
     status = "FAILED" if not ok else f"{failed} download(s) incomplete" if failed else "ok"
     log(f"clip pass: {status} in {took:.1f}s - {len(items)} request(s): "
         f"{count['ready']} ready, {count['missing']} not available, {count['pending']} pending, "
-        f"{human(res['bytes'])}" + (f" - {err}" if err else ""))
+        f"{human(res['bytes'])} ({res['bytes'] / 1e6 / max(res['secs'], 0.1):.2f} MB/s)"
+        + link_note() + (f" - {err}" if err else ""))
 
 
 def clip_leftovers(attempted):
@@ -606,10 +709,13 @@ def clip_leftovers(attempted):
                         f"finishes next time the car is home.")
 
 
-def run_session(t_detect, t_last_absent):
+def run_session(t_detect, t_last_absent, scan=None):
     since = f"{t_detect - t_last_absent:.0f} s after last empty scan" if t_last_absent else "first scan"
-    log(f"camera '{C['CAM_SSID']}' visible -> session start")
-    event("detect", f"📡 {clock(t_detect)} Camera detected ({since})")
+    LINK.clear()
+    LINK["scan"] = scan
+    sig = f", signal {scan['signal']}% ch {scan['chan']}" if scan else ""
+    log(f"camera '{C['CAM_SSID']}' visible{sig} -> session start")
+    event("detect", f"📡 {clock(t_detect)} Camera detected ({since}{sig})")
     due = STORE.pending()
     if due and once_per("clip-due", 600):
         mb, secs = clip_eta(due)
@@ -625,7 +731,9 @@ def run_session(t_detect, t_last_absent):
     remember_home(home)
     passes, errors, first_done, last_err, joined = 0, [], False, None, False
     rel = lambda: f"+{time.time() - t_detect:.0f} s"  # noqa: E731
+    global WATCH_LINK
     try:
+        wait_for_signal(scan)
         if not connect_camera():
             errors.append("could not join camera Wi-Fi")
             if once_per("connect:" + LAST_CONNECT_ERROR[0], 600):
@@ -641,6 +749,7 @@ def run_session(t_detect, t_last_absent):
             log(errors[-1])
             return
         log(f"camera file server ready after {waited:.0f} s")
+        WATCH_LINK = True
         env = dict(os.environ, DASHCAM_DEST=C["DEST"])
         while camera_reachable():
             passes += 1
@@ -650,13 +759,14 @@ def run_session(t_detect, t_last_absent):
             log(f"pass {passes}: {'ok' if ok else 'FAILED'} in {took:.1f}s - "
                 f"new {stats.get('new', 0)}, updated {stats.get('updated', 0)}, "
                 f"unchanged {stats.get('skipped', 0)}, failed {stats.get('failed', 0)}, "
-                f"{stats.get('bytes', '0 B')}, GPS +{new_pts} pts" + (f" - {err}" if err else ""))
+                f"{stats.get('bytes', '0 B')}, GPS +{new_pts} pts" + link_note()
+                + (f" - {err}" if err else ""))
             if ok and not first_done:
                 first_done = True
                 event("transfer", f"✅ {clock(time.time())} Transfer complete ({rel()}, took {took:.0f} s): "
                                   f"{stats.get('new', 0)} new/updated files, GPS +{new_pts} points")
             elif not ok:
-                lost = not camera_reachable()
+                lost = err == "Wi-Fi link to camera lost" or not camera_reachable()
                 msg = ("camera lost during transfer - partial, resumes next time" if lost else err)
                 errors.append(msg)
                 if msg != last_err:                       # don't repeat identical failures
@@ -670,6 +780,7 @@ def run_session(t_detect, t_last_absent):
             time.sleep(int(C["RESYNC_INTERVAL"]))
         log("camera gone -> session end")
     finally:
+        WATCH_LINK = False
         disconnect_camera(home)
         t_end = time.time()
         clip_leftovers(attempted)
@@ -702,6 +813,8 @@ def notify(before_files, before_pts, t_start, t_end, passes, errors):
         if not once_per(text, 600):                   # retrying every ~30 s: don't repeat it
             log("same failure as before - no notification")
             return
+        if link_summary():
+            text += "\n" + link_summary()
     queue_message(text, gpx)
 
 
@@ -757,7 +870,7 @@ def main():
             if scan_s > int(C["SCAN_INTERVAL"]):
                 log(f"slow scan: {scan_s:.1f} s")
             if visible:
-                ok = run_session(time.time(), t_last_absent)
+                ok = run_session(time.time(), t_last_absent, visible)
                 t_last_absent = None
                 if "--once" not in sys.argv:
                     # after a failure the camera is probably still there (booting): retry soon

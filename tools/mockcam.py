@@ -7,9 +7,13 @@ Serves the camera's "Index of" HTML format with GET/HEAD/Range like the real
 camera on :8080. Contents (relative to start time):
   yesterday: 20 one-minute clips starting 10 min before now-24h
   today:     the last 30 min of clips; the newest is "still recording" (no moov)
-  one dummy .gps file
+  GPS: 3 closed ~5-min files yesterday, 2 today; the newest grows while the mock runs
+       (made-up coordinates near 1N 1E, one point every 2 s)
+  photos: timelapse every 12.3 s for the clip spans, one EVENT photo (fake JPEG bytes)
 MOCK_NOW=epoch (env): fixed "now", so a restarted mock serves the same files.
 MOCK_CUT=N (env): drop the connection after N bytes of each video, like a weak link.
+MOCK_HOST=addr (env): bind address (default 127.0.0.1; with `adb reverse tcp:PORT tcp:PORT`
+  a phone reaches it as 127.0.0.1:PORT).
 """
 import http.server
 import os
@@ -40,9 +44,45 @@ def add_clips(start, count, recording_last=False):
         FILES[f"{DEV}Recordings/{time.strftime('%d-%b-%Y', lt)}/{name}"] = mp4(400_000, not last)
 
 
+def gps_lines(t0, n):
+    """n fake points every 2 s from t0 (s). Coordinates are made up (1N 1E), not real."""
+    return "".join(f"T-{int((t0 + 2 * k) * 1000)}\tLT-N{1 + k * 1e-4:.6f}\tLG-E{1 + k * 1e-4:.6f}"
+                   f"\tD-90\tS-30\tDS-{k * 0.016:.3f}\tpDS-{k * 0.016:.3f}\tAlt-10\n"
+                   for k in range(n)).encode()
+
+
+def add_gps(start, count):
+    for k in range(count):
+        t = start + 300 * k
+        day = time.strftime('%d-%b-%Y', time.localtime(t))
+        FILES[f"{DEV}Recordings/{day}/GPS/G_{int(t * 1000)}.gps"] = gps_lines(t, 150)
+
+
+def add_photos(start, secs):
+    for k in range(int(secs / 12.3)):
+        t = start + 12.3 * k
+        day = time.strftime('%d-%b-%Y', time.localtime(t))
+        FILES[f"{DEV}Timelapse/{day}/DRIVE_MODE/1/timelapse_{int(t * 1000)}.jpeg"] = \
+            b"\xff\xd8MOCK" + b"\0" * 22_000 + b"\xff\xd9"
+
+
 add_clips(NOW - 86400 - 600, 20)
 add_clips(NOW - 1800, 30, recording_last=True)
-FILES[f"{DEV}Recordings/{time.strftime('%d-%b-%Y')}/GPS/G_{int(NOW * 1000)}.gps"] = b"T-0\n"
+add_gps(NOW - 86400 - 600, 3)
+add_gps(NOW - 1800, 2)
+GROW_T0 = NOW - 1500                                   # newest of the add_gps() files above
+GROWING = f"{DEV}Recordings/{time.strftime('%d-%b-%Y', time.localtime(GROW_T0))}/GPS/G_{int(GROW_T0 * 1000)}.gps"
+add_photos(NOW - 86400 - 600, 1200)
+add_photos(NOW - 1800, 1800)
+FILES[f"{DEV}Images/{time.strftime('%d-%b-%Y', time.localtime(NOW - 900))}/"
+      f"EVENT_{time.strftime('%d%m%Y%H%M%S', time.localtime(NOW - 900))}.jpeg"] = b"\xff\xd8EVENT\xff\xd9"
+FILES[f"{DEV}heartbeat.txt"] = b"\0" * 8
+STARTED = time.time()
+
+
+def grow():
+    """The newest GPS file gains a point every 2 s while the mock runs (like an open file)."""
+    FILES[GROWING] = gps_lines(GROW_T0, 150 + int((time.time() - STARTED) / 2))
 
 
 def human(path):
@@ -69,6 +109,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sys.stderr.write(f"{self.command} {self.path}\n")
 
     def _send(self, head):
+        grow()
         if self.path.endswith("/"):
             body = listing(self.path)
             if body is None:
@@ -106,4 +147,5 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+    http.server.ThreadingHTTPServer((os.environ.get("MOCK_HOST", "127.0.0.1"), int(sys.argv[1])),
+                                    Handler).serve_forever()

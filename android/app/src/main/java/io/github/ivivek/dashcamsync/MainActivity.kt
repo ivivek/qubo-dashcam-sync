@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -38,6 +39,9 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var ssid: EditText
     private lateinit var password: EditText
+    private lateinit var timeLimit: EditText
+    private lateinit var photos: CheckBox
+    private lateinit var mockHost: EditText
     private lateinit var status: TextView
     private lateinit var log: TextView
     private val main = Handler(Looper.getMainLooper())
@@ -56,11 +60,23 @@ class MainActivity : Activity() {
             hint = "Camera Wi-Fi password"; setText(prefs.password); isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
+        timeLimit = EditText(this).apply {
+            hint = "Time limit per sync (s)"; setText(prefs.timeLimitS.toString()); isSingleLine = true
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        photos = CheckBox(this).apply { text = "Also sync timelapse/event photos"; isChecked = prefs.photos }
+        mockHost = EditText(this).apply {
+            hint = "Debug: mock camera host:port (empty = real camera)"; setText(prefs.mockHost); isSingleLine = true
+        }
         status = TextView(this).apply { setPadding(0, pad / 2, 0, pad / 2) }
         log = TextView(this).apply { textSize = 12f; setTextIsSelectable(true) }
 
         col.addView(ssid)
         col.addView(password)
+        col.addView(label("Time limit per sync, seconds (GPS first, the rest waits for the next tap)"))
+        col.addView(timeLimit)
+        col.addView(photos)
+        if (BuildConfig.DEBUG) col.addView(mockHost)
         col.addView(button("1. Save") { save() })
         col.addView(button("2. Pair camera (car on, once)") { save(); pair() })
         col.addView(button("3. Write NFC tag") { writeTag() })
@@ -86,12 +102,17 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    private fun label(text: String) = TextView(this).apply { this.text = text; textSize = 12f }
+
     private fun button(text: String, onClick: () -> Unit) =
         Button(this).apply { this.text = text; isAllCaps = false; setOnClickListener { onClick() } }
 
     private fun save() {
         prefs.ssid = ssid.text.toString().trim()
         prefs.password = password.text.toString()
+        prefs.timeLimitS = timeLimit.text.toString().toIntOrNull()?.coerceIn(10, 3600) ?: 60
+        prefs.photos = photos.isChecked
+        prefs.mockHost = mockHost.text.toString().trim()
     }
 
     private fun show() {
@@ -100,7 +121,8 @@ class MainActivity : Activity() {
             "Camera: ${if (prefs.ssid.isEmpty()) "not set" else "set"}",
             "Paired: ${if (prefs.bssid.isEmpty()) "no" else "yes"}",
             "NFC: ${when { nfc == null -> "not available"; nfc.isEnabled -> "on"; else -> "off" }}",
-        ).joinToString("   ·   ")
+        ).joinToString("   ·   ") + "\nData: Android/data/$packageName/files/footage" +
+            if (BuildConfig.DEBUG && prefs.mockHost.isNotBlank()) "\nMOCK camera: ${prefs.mockHost}" else ""
         log.text = AppLog.read(this).lines().reversed().joinToString("\n")
     }
 

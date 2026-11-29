@@ -14,8 +14,10 @@ android {
         minSdk = 29          // WifiNetworkSpecifier (join one Wi-Fi from an app) needs Android 10
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1-spike"
+        versionName = "0.2"
     }
+
+    buildFeatures { buildConfig = true }         // BuildConfig.DEBUG gates the mock camera setting
 
     buildTypes {
         release {
@@ -32,4 +34,13 @@ kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
 
-// No dependencies: platform APIs only (keeps the APK tiny and the build offline-friendly).
+// App: platform APIs only (keeps the APK tiny). JUnit is for the JVM tests only.
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.withType<Test>().configureEach {
+    environment("MOCK_URL", providers.environmentVariable("MOCK_URL").getOrElse(""))
+    outputs.upToDateWhen { false }               // the mock camera is outside Gradle's view
+    testLogging { showStandardStreams = true }
+}

@@ -18,6 +18,20 @@ class Prefs(c: Context) {
     var bssid: String                       // from the companion-device pairing; "" = not paired
         get() = p.getString("bssid", "") ?: ""
         set(v) = p.edit().putString("bssid", v).apply()
+    var timeLimitS: Int                     // per sync, after the join; the rest waits for the next tap
+        get() = p.getInt("time_limit_s", 60)
+        set(v) = p.edit().putInt("time_limit_s", v).apply()
+    var photos: Boolean
+        get() = p.getBoolean("photos", true)
+        set(v) = p.edit().putBoolean("photos", v).apply()
+    var mockHost: String                    // debug builds only: "127.0.0.1:18091" = tools/mockcam.py
+        get() = p.getString("mock_host", "") ?: ""
+        set(v) = p.edit().putString("mock_host", v).apply()
+
+    companion object {
+        /** Synced data: Android/data/<app>/files/footage (same tree as the Pi's footage/). */
+        fun footage(c: Context) = File(c.getExternalFilesDir(null), "footage")
+    }
 }
 
 /** Small on-phone log shown in the app (no camera MAC, no file contents). */
@@ -38,22 +52,7 @@ object AppLog {
     fun clear(c: Context) { file(c).delete() }
 }
 
-/** Camera file server facts (see DESIGN.md §1.4). */
+/** Camera file server (see DESIGN.md §1.4). */
 object Camera {
     const val BASE = "http://192.168.1.1:8080"
-    const val ROOT = "/HERO_IOTG/"
-
-    // Same row format sync.py parses: <a href="...">name</a></td><td>modified</td><td>size</td>
-    private val ROW = Regex(
-        """<a href="([^"?]+)">[^<]*</a></td><td>(?:&nbsp;)*([^<]*)</td><td>(?:&nbsp;)*([^<]*)</td>""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    /** Entry paths in a listing, without the parent link. */
-    fun entries(html: String, path: String): List<String> =
-        ROW.findAll(html).map { it.groupValues[1] }
-            .filter { !it.endsWith("/..") }
-            .map { if (it.startsWith("/")) it else path + it }
-            .filter { it.startsWith(path) && it != path }
-            .toList()
 }

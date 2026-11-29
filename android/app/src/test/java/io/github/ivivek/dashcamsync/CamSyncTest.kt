@@ -1,0 +1,66 @@
+package io.github.ivivek.dashcamsync
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.file.Files
+
+/**
+ * Runs CamSync against the mock camera (synthetic files only):
+ *   python3 tools/mockcam.py 18091 &
+ *   MOCK_URL=http://127.0.0.1:18091 bash android/build.sh test
+ * Skipped when MOCK_URL is not set.
+ */
+class CamSyncTest {
+    private val url = System.getenv("MOCK_URL").orEmpty()
+    private val open = { u: URL -> u.openConnection() as HttpURLConnection }
+
+    private fun sync(dest: File, limitMs: Long, photos: Boolean = true) =
+        CamSync(url, dest, open, log = { println("  log: $it") }).run(limitMs, photos)
+            .also { println(it.summary()) }
+
+    @Test
+    fun incrementalSync() {
+        assumeTrue("set MOCK_URL to run", url.isNotEmpty())
+        val dest = Files.createTempDirectory("camsync").toFile()
+
+        // 1. a time limit that's already over: stops cleanly, nothing half-written
+        val r0 = sync(dest, 0)
+        assertTrue(r0.timedOut)
+        assertTrue(r0.summary().startsWith("⚠️"))
+
+        // 2. first full sync: all GPS files, all photos, a GPX per GPS day
+        val r1 = sync(dest, 60_000)
+        assertEquals(null, r1.error)
+        assertEquals(5, r1.gpsFiles)
+        assertTrue(r1.gpsPoints >= 5 * 150)
+        assertTrue(r1.photos > 200)
+        assertEquals(0, r1.photosLeft)
+        assertTrue(r1.gpxDays.isNotEmpty())
+        assertTrue(File(dest, "gpx").listFiles().orEmpty().isNotEmpty())
+        assertTrue(dest.walk().none { it.name.endsWith(".part") })
+
+        // 3. again: only the growing GPS file can change, no photos re-downloaded,
+        //    yesterday's GPS and photo folders are marked done (not listed again)
+        Thread.sleep(2_500)
+        val r2 = sync(dest, 60_000)
+        assertTrue(r2.gpsFiles <= 1)
+        assertEquals(0, r2.photos)
+        val state = File(dest, ".sync_state.json").readText()
+        assertTrue(state.contains("\"done_dirs\": [\""))
+        assertTrue(state.contains("\"photo_done_dirs\": [\""))
+
+        // 4. fresh folder, GPS only, short limit: GPS still arrives first
+        val dest2 = Files.createTempDirectory("camsync").toFile()
+        val r3 = sync(dest2, 60_000, photos = false)
+        assertEquals(5, r3.gpsFiles)
+        assertEquals(0, r3.photos)
+
+        dest.deleteRecursively()
+        dest2.deleteRecursively()
+    }
+}

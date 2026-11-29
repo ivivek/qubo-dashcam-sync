@@ -16,6 +16,15 @@ class TapActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Debug builds: `adb shell am start -n <app>/.TapActivity --es mock 127.0.0.1:18091` points the
+        // app at tools/mockcam.py (via `adb reverse`); `--es mock ""` switches back to the real camera.
+        // Only changes the setting; start TapActivity without the extra to sync.
+        val mock = intent.getStringExtra("mock")
+        if (BuildConfig.DEBUG && mock != null) {
+            Prefs(this).mockHost = mock.trim()
+            AppLog.add(this, if (mock.isBlank()) "debug: real camera" else "debug: mock camera ${mock.trim()}")
+            return finish()
+        }
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
         AppLog.add(this, "NFC tap received (phone ${if (locked) "locked" else "unlocked"})")
         if (SyncService.running) return finish()

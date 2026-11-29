@@ -25,11 +25,16 @@ case ${1:-build} in
         ./gradlew installDebug
         adb shell am start -n io.github.ivivek.dashcamsync/.MainActivity
         ;;
+    test)
+        # JVM tests; CamSyncTest needs the mock camera: python3 tools/mockcam.py 18091 &
+        # and MOCK_URL=http://127.0.0.1:18091 (skipped otherwise)
+        ./gradlew testDebugUnitTest
+        ;;
     clean)
         ./gradlew clean
         ;;
     *)
-        echo "Usage: $0 [build|install|clean]"
+        echo "Usage: $0 [build|install|test|clean]"
         exit 1
         ;;
 esac

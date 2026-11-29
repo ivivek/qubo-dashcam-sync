@@ -17,15 +17,16 @@ import android.net.wifi.WifiNetworkSpecifier
 import android.os.IBinder
 import android.os.SystemClock
 import java.net.HttpURLConnection
+import java.io.File
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * Spike: join the camera Wi-Fi, list the card's root folder, leave, notify.
- * Proves the risky parts (join without a popup, works from the lock screen, not killed)
- * before any real syncing is written.
+ * One sync: join the camera Wi-Fi (app-only network), wait for its file server, run [CamSync]
+ * (GPS first, then photos, within the time limit), leave the Wi-Fi, notify the result.
  */
 class SyncService : Service() {
 
@@ -69,6 +70,11 @@ class SyncService : Service() {
 
     private fun run(source: String) {
         val prefs = Prefs(this)
+        if (BuildConfig.DEBUG && prefs.mockHost.isNotBlank()) {    // test build: mock camera, no Wi-Fi join
+            joinDone()
+            AppLog.add(this, "sync start ($source), mock camera")
+            return sync(prefs, "http://${prefs.mockHost.trim()}", { it.openConnection() as HttpURLConnection }, null)
+        }
         if (prefs.ssid.isEmpty()) {
             joinDone()
             return finish("❌ Set the camera Wi-Fi name in the app first")
@@ -98,40 +104,40 @@ class SyncService : Service() {
             joinDone()
             if (r !is Network) return finish("❌ Camera Wi-Fi not joined ($r)")
             val joinS = (SystemClock.elapsedRealtime() - t0) / 1000.0
-            AppLog.add(this, "joined camera Wi-Fi in %.1f s".format(joinS))
-            progress("Joined camera, reading card…")
-
+            AppLog.add(this, "joined camera Wi-Fi in %.1f s".format(Locale.US, joinS))
             // Traffic goes over the camera network explicitly: mobile data stays the internet.
-            val t1 = SystemClock.elapsedRealtime()
-            var html: String? = null
-            var lastErr = ""
-            while (html == null && SystemClock.elapsedRealtime() - t1 < SERVER_WAIT_MS) {
-                try {
-                    html = get(r, Camera.BASE + Camera.ROOT)
-                } catch (e: Exception) {
-                    lastErr = e.javaClass.simpleName
-                    Thread.sleep(2_000)
-                }
-            }
-            if (html == null) return finish("❌ Joined, but the camera's file server didn't answer ($lastErr)")
-            val listS = (SystemClock.elapsedRealtime() - t1) / 1000.0
-            val n = Camera.entries(html, Camera.ROOT).size
-            finish("✅ Camera OK: joined in %.1f s, card listed in %.1f s (%d entries)".format(joinS, listS, n))
+            sync(prefs, Camera.BASE, { r.openConnection(it) as HttpURLConnection }, joinS)
         } finally {
             cm.unregisterNetworkCallback(cb)      // releases the camera Wi-Fi: phone returns to normal
             AppLog.add(this, "left camera Wi-Fi")
         }
     }
 
-    private fun get(network: Network, url: String): String {
-        val c = network.openConnection(URL(url)) as HttpURLConnection
-        c.connectTimeout = 5_000
-        c.readTimeout = 10_000
-        try {
-            return c.inputStream.bufferedReader().readText()
-        } finally {
-            c.disconnect()
+    private fun sync(prefs: Prefs, base: String, open: (URL) -> HttpURLConnection, joinS: Double?) {
+        progress("Waiting for the camera's file server…")
+        val t1 = SystemClock.elapsedRealtime()
+        var lastErr: String? = "no answer"
+        while (lastErr != null && SystemClock.elapsedRealtime() - t1 < SERVER_WAIT_MS) {
+            try {
+                val c = open(URL(base + CamSync.ROOT))
+                c.connectTimeout = 5_000
+                c.readTimeout = 10_000
+                try { c.inputStream.readBytes() } finally { c.disconnect() }
+                lastErr = null
+            } catch (e: Exception) {
+                lastErr = e.javaClass.simpleName
+                Thread.sleep(2_000)
+            }
         }
+        if (lastErr != null) return finish("❌ The camera's file server didn't answer ($lastErr)")
+
+        // Mock data in its own folder: fake GPS must never mix into a real day's GPX.
+        val dest = if (joinS == null) File(getExternalFilesDir(null), "footage-mock") else Prefs.footage(this)
+        val r = CamSync(base, dest, open,
+            log = { AppLog.add(this, it) },
+            progress = { progress("Syncing $it…") },
+        ).run(prefs.timeLimitS * 1000L, prefs.photos)
+        finish(r.summary() + (joinS?.let { "\nJoined camera in %.0f s".format(Locale.US, it) } ?: ""))
     }
 
     private fun joinDone() {
@@ -159,6 +165,7 @@ class SyncService : Service() {
         val icon = when {
             ongoing -> android.R.drawable.stat_sys_download
             text.startsWith("✅") -> android.R.drawable.stat_sys_download_done
+            text.startsWith("⚠️") -> android.R.drawable.stat_sys_warning
             else -> android.R.drawable.stat_notify_error
         }
         return Notification.Builder(this, CHANNEL)

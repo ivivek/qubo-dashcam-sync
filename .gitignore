@@ -14,6 +14,7 @@ probe-*.log
 dashcam.conf
 state/
 receiver/
+receiver-dev/
 
 __pycache__/
 *.pyc

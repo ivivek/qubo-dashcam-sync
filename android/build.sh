@@ -27,7 +27,8 @@ case ${1:-build} in
         ;;
     test)
         # JVM tests; CamSyncTest needs the mock camera: python3 tools/mockcam.py 18091 &
-        # and MOCK_URL=http://127.0.0.1:18091 (skipped otherwise)
+        # and MOCK_URL=http://127.0.0.1:18091 (skipped otherwise). UploaderTest needs the local
+        # receiver: python3 tools/devreceiver.py &  and RECEIVER_PAIRING=<repo>/receiver-dev/pairing.env
         ./gradlew testDebugUnitTest
         ;;
     clean)

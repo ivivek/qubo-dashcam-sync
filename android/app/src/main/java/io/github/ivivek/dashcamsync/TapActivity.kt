@@ -56,6 +56,22 @@ class TapActivity : Activity() {
             AppLog.add(this, if (mock.isBlank()) "debug: real camera" else "debug: mock camera ${mock.trim()}")
             return finish()
         }
+        // Debug builds: `--es upload "<url> <token> <fingerprint>"` pairs with tools/devreceiver.py
+        // (receiver-dev/pairing.env); `--es upload ""` turns uploads off. Settings only, no sync.
+        val upload = intent.getStringExtra("upload")
+        if (BuildConfig.DEBUG && upload != null) {
+            val parts = upload.trim().split(Regex("\\s+"))
+            Prefs(this).apply {
+                uploadUrl = if (parts.size == 3) parts[0] else ""
+                uploadToken = if (parts.size == 3) parts[1] else ""
+                uploadPin = if (parts.size == 3) parts[2] else ""
+                uploadBlocked = false
+                uploadText = ""
+            }
+            AppLog.add(this, if (parts.size == 3) "debug: upload target set" else "debug: uploads off")
+            if (parts.size == 3) UploadJob.schedule(this) else UploadJob.cancelAll(this)
+            return finish()
+        }
         source = intent.getStringExtra("source") ?: "nfc"
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
         AppLog.add(this, "sync requested ($source, phone ${if (locked) "locked" else "unlocked"})")

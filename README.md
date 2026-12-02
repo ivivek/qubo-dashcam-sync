@@ -164,7 +164,7 @@ Please report results if you run this setup.
 `receiver.py` lets the Android app upload what it synced into the Pi's `DEST`, so phone data
 gets the same GPX files, Telegram line and laptop pull. It only listens on the Pi's
 [Tailscale](https://tailscale.com) address, so the phone and Pi must be on the same tailnet. The
-app side isn't built yet.
+app side: Settings → Upload to Pi ([android/README.md](android/README.md)).
 
 1. Install Tailscale on the Pi and the phone, and log both in to the same account.
 2. On the Pi: `sudo bash ~/dev/dashcam/install-pi.sh receiver`. It creates a TLS certificate and

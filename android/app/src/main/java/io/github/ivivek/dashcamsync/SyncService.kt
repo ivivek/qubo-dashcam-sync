@@ -187,6 +187,7 @@ class SyncService : Service() {
             r.error = "Lost the camera during the sync. Tap again: nothing is lost, it carries on."
         }
         finish(r.summary() + (joinS?.let { "\nJoined camera in %.0f s".format(Locale.US, it) } ?: ""))
+        UploadJob.schedule(this)                  // no-op unless uploads are set up
     }
 
     private fun joinDone() {

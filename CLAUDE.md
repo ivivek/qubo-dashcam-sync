@@ -82,7 +82,13 @@ known about the camera (ports, SD card layout, GPS format, timing).
   tree and `.sync_state.json` keys.
   - Keep it free of `android.*` imports so it runs in JVM tests.
   - Behaviour changes to the GPS logic should match `sync.py`.
-- Tests: `python3 tools/mockcam.py 18091 &`, then `MOCK_URL=http://127.0.0.1:18091 bash android/build.sh test`.
+- Tests: `python3 tools/mockcam.py 18091 &` and `python3 tools/devreceiver.py 18443 &`, then
+  `MOCK_URL=http://127.0.0.1:18091 RECEIVER_PAIRING=$PWD/receiver-dev/pairing.env bash android/build.sh test`.
+  Receiver alone: `python3 tools/test_receiver.py`.
+- Upload to the Pi (`Uploader.kt` platform-free like `CamSync`, `UploadJob` = JobScheduler): mock
+  data (`footage-mock/`) only to `127.0.0.1`, real data only to Tailscale over the VPN. On the
+  phone: `adb reverse tcp:18443 tcp:18443`, then `bash tools/devpair.sh`; `--es upload '""'` on
+  `TapActivity` turns uploads off. Leave the phone with mock and uploads off after testing.
 - On the phone, debug builds only:
   - `adb reverse tcp:18091 tcp:18091`;
   - `adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock 127.0.0.1:18091`

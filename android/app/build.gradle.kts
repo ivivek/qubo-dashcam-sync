@@ -51,6 +51,7 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     environment("MOCK_URL", providers.environmentVariable("MOCK_URL").getOrElse(""))
-    outputs.upToDateWhen { false }               // the mock camera is outside Gradle's view
+    environment("RECEIVER_PAIRING", providers.environmentVariable("RECEIVER_PAIRING").getOrElse(""))
+    outputs.upToDateWhen { false }               // the mock camera / receiver are outside Gradle's view
     testLogging { showStandardStreams = true }
 }

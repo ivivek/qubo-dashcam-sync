@@ -83,7 +83,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
-enum class Screen { Home, Setup, Settings, Log }
+enum class Screen { Home, Setup, Settings, Log, Upload }
 
 @Composable
 fun App(tools: CameraTools) {
@@ -101,14 +101,15 @@ fun App(tools: CameraTools) {
     }
     val firstRun = screen == Screen.Setup && !prefs.setupSeen
     BackHandler(enabled = screen != Screen.Home && !firstRun) {
-        screen = if (screen == Screen.Log) Screen.Settings else Screen.Home
+        screen = if (screen == Screen.Log || screen == Screen.Upload) Screen.Settings else Screen.Home
     }
     when (screen) {
         Screen.Home -> HomeScreen(prefs, tick, onSettings = { screen = Screen.Settings }, onSetup = { screen = Screen.Setup })
         Screen.Setup -> SetupScreen(prefs, tools, tick, onDone = { prefs.setupSeen = true; screen = Screen.Home })
         Screen.Settings -> SettingsScreen(prefs, onBack = { screen = Screen.Home },
-            onSetup = { screen = Screen.Setup }, onLog = { screen = Screen.Log })
+            onSetup = { screen = Screen.Setup }, onLog = { screen = Screen.Log }, onUpload = { screen = Screen.Upload })
         Screen.Log -> LogScreen(tick, onBack = { screen = Screen.Settings })
+        Screen.Upload -> UploadScreen(prefs, onBack = { screen = Screen.Settings })
     }
 }
 
@@ -134,6 +135,7 @@ private fun HomeScreen(prefs: Prefs, tick: Int, onSettings: () -> Unit, onSetup:
                 enabled = !SyncStatus.running,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
             ) { Text("Sync now", style = MaterialTheme.typography.titleMedium) }
+            if (prefs.uploadConfigured) UploadCard(prefs, tick)
             HowToCard()
             TotalsCard(prefs)
         }
@@ -389,7 +391,8 @@ private fun CheckRow(label: String, ok: Boolean, action: String, onFix: () -> Un
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onSetup: () -> Unit, onLog: () -> Unit) {
+private fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onSetup: () -> Unit, onLog: () -> Unit,
+                           onUpload: () -> Unit) {
     val c = LocalContext.current
     Scaffold(topBar = {
         TopAppBar(title = { Text("Settings") }, navigationIcon = {
@@ -415,6 +418,9 @@ private fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onSetup: () -> Unit
             ListItem(headlineContent = { Text("Camera & sticker setup") },
                 supportingContent = { Text("Wi-Fi, pairing, NFC sticker, phone settings") },
                 modifier = Modifier.clickable(onClick = onSetup))
+            ListItem(headlineContent = { Text("Upload to Pi") },
+                supportingContent = { Text(if (prefs.uploadConfigured) "On: over Tailscale" else "Off: send synced data to your Raspberry Pi") },
+                modifier = Modifier.clickable(onClick = onUpload))
             ListItem(headlineContent = { Text("Diagnostics log") },
                 supportingContent = { Text("Status lines only, for troubleshooting") },
                 modifier = Modifier.clickable(onClick = onLog))
@@ -438,6 +444,114 @@ private fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onSetup: () -> Unit
             ListItem(headlineContent = { Text("Data folder") },
                 supportingContent = { Text("Android/data/${c.packageName}/files/footage") })
             ListItem(headlineContent = { Text("Version") }, supportingContent = { Text(BuildConfig.VERSION_NAME) })
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------- Upload
+
+@Composable
+private fun UploadCard(prefs: Prefs, tick: Int) {
+    val c = LocalContext.current
+    val ago = remember(tick / 20, prefs.uploadAt) { if (prefs.uploadAt > 0) ago(prefs.uploadAt) else "" }
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Upload to Pi", style = MaterialTheme.typography.titleSmall)
+            if (UploadStatus.running) {
+                val total = UploadStatus.total
+                Text(if (total > 0) "Uploading ${UploadStatus.done + 1} of $total" else "Uploading…")
+                if (total > 0) LinearProgressIndicator(progress = { UploadStatus.done / total.toFloat() }, Modifier.fillMaxWidth())
+                else LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else {
+                Text(prefs.uploadText.ifEmpty { "Waiting for the first upload" })
+                if (ago.isNotEmpty()) Text(ago, style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { UploadJob.schedule(c) }, enabled = !prefs.uploadBlocked) {
+                    Text("Upload now")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UploadScreen(prefs: Prefs, onBack: () -> Unit) {
+    val c = LocalContext.current
+    var url by remember { mutableStateOf(prefs.uploadUrl) }
+    var token by remember { mutableStateOf(prefs.uploadToken) }
+    var pin by remember { mutableStateOf(prefs.uploadPin) }
+    var mobile by remember { mutableStateOf(prefs.uploadPhotosOnMobile) }
+    var msg by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    var testRun by remember { mutableIntStateOf(0) }
+    LaunchedEffect(testRun) {
+        if (testRun == 0) return@LaunchedEffect
+        testing = true
+        msg = withContext(Dispatchers.IO) { UploadJob.test(c, url.trim(), token.trim(), pin.trim()) }
+        testing = false
+    }
+    Scaffold(topBar = {
+        TopAppBar(title = { Text("Upload to Pi") }, navigationIcon = {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+        })
+    }) { pad ->
+        Column(
+            Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Sends synced GPS and photos to the Pi's receiver over Tailscale, after every sync. " +
+                "On the Pi run: sudo bash install-pi.sh receiver. It prints these three values.",
+                style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Pi address") }, placeholder = { Text("https://100.x.y.z:8443") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+            OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Token") }, visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            OutlinedTextField(pin, { pin = it }, Modifier.fillMaxWidth(),
+                label = { Text("Certificate fingerprint") }, placeholder = { Text("AB:CD:…") },
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+            ListItem(
+                headlineContent = { Text("Upload photos on mobile data") },
+                supportingContent = { Text("Off: photos wait for Wi-Fi. GPS always goes (it's tiny).") },
+                trailingContent = { Switch(mobile, { mobile = it; prefs.uploadPhotosOnMobile = it }) },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    val u = url.trim().trimEnd('/')
+                    val problem = UploadJob.urlProblem(prefs, u)
+                        ?: if (Uploader.parsePin(pin) == null) "The fingerprint should be 64 hex digits (AB:CD:…)." else null
+                        ?: if (token.isBlank()) "Enter the token." else null
+                    if (problem != null) {
+                        msg = "❌ $problem"
+                    } else {
+                        prefs.uploadUrl = u
+                        prefs.uploadToken = token.trim()
+                        prefs.uploadPin = pin.trim()
+                        prefs.uploadBlocked = false
+                        prefs.uploadText = ""
+                        AppLog.add(c, "upload settings saved")
+                        UploadJob.schedule(c)
+                        msg = "✅ Saved. Uploads start now and after every sync."
+                    }
+                }) { Text("Save") }
+                OutlinedButton(onClick = { testRun++ }, enabled = !testing) {
+                    Text(if (testing) "Testing…" else "Test connection")
+                }
+            }
+            if (msg.isNotEmpty()) Text(msg)
+            if (prefs.uploadConfigured) {
+                HorizontalDivider()
+                TextButton(onClick = {
+                    prefs.uploadUrl = ""
+                    prefs.uploadToken = ""
+                    prefs.uploadPin = ""
+                    prefs.uploadText = ""
+                    UploadJob.cancelAll(c)
+                    url = ""; token = ""; pin = ""
+                    msg = "Uploads turned off."
+                }) { Text("Turn off uploads") }
+            }
         }
     }
 }

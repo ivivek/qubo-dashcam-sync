@@ -27,11 +27,15 @@ deletes it.
   - while syncing: live progress (`GPS 3 of 5`, `Photos 40 of 120`) and **Cancel**;
   - otherwise: the last result, colour-coded;
   - **Sync now**;
+  - with uploads on: the last upload result and **Upload now**;
   - a reminder of the after-drive routine;
   - what's stored on the phone.
 - **Setup** (first run): camera Wi-Fi → pair → write the NFC sticker → phone settings (NFC,
   notifications, background sync), each with a ✓.
-- **Settings:** time limit per sync (30–300 s), photos on/off, setup, diagnostics log.
+- **Settings:** time limit per sync (30–300 s), photos on/off, setup, **Upload to Pi**, diagnostics log.
+- **Upload to Pi:** the Pi address, token and certificate fingerprint printed by
+  `sudo bash install-pi.sh receiver`, **Test connection**, and "upload photos on mobile data"
+  (off by default).
 - **Notifications:**
   - a silent progress notification with **Cancel**;
   - one alerting result: *"Dashcam synced · OK to switch off"*, *"partly synced"* or *"failed"*,
@@ -44,6 +48,17 @@ The sync logic (`CamSync.kt`) is a port of the GPS and photo parts of `sync.py`:
 - finished GPS files and past day folders are remembered, so repeat syncs stay fast;
 - growing GPS files are fetched again only when their size changes;
 - only GET and HEAD requests are sent to the camera.
+
+## Upload to the Pi
+
+After every sync (and on **Upload now**) a background job sends new and grown GPS files, then
+photos newest first, to `receiver.py` on the Pi over Tailscale (DESIGN.md §2.5):
+- only to a Tailscale address (`100.64.0.0/10` or `*.ts.net`), and only while the phone's VPN is up;
+  otherwise it waits and retries with backoff, never falling back;
+- HTTPS pinned to the Pi certificate's fingerprint, plus the token;
+- GPS on any network; photos only on Wi-Fi/unmetered unless allowed on mobile data;
+- `uploaded.json` in the data folder remembers what the Pi acknowledged, so repeats send only
+  what's new. A rejected token or changed certificate stops uploads until the settings are fixed.
 
 ## Status
 
@@ -59,6 +74,8 @@ The sync logic (`CamSync.kt`) is a port of the GPS and photo parts of `sync.py`:
   - a long photo backlog synced over several taps;
   - switching the ignition off mid-sync;
   - whether the phone returns to its normal network afterwards.
+- Upload to the Pi: tested with the mock camera and a local receiver (mock sync → upload → repeat
+  sends only the grown GPS file). Not yet over Tailscale to a real Pi.
 - A tap with the phone locked (screen on) works only on phones with a lock-screen NFC setting
   (log: `sync requested (nfc, phone locked)`).
 
@@ -81,6 +98,19 @@ adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock 127.0.
 adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity                              # sync (like a tap)
 adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock ""                 # back to the real camera
 ```
+
+Uploads against a local receiver (throwaway certificate and token, in `receiver-dev/`):
+
+```
+python3 tools/devreceiver.py 18443 &
+RECEIVER_PAIRING=$PWD/receiver-dev/pairing.env bash android/build.sh test   # uploader tests
+adb reverse tcp:18443 tcp:18443
+bash tools/devpair.sh             # pairs the phone with it (debug build, mock camera mode only)
+adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es upload ""   # uploads off
+```
+
+In mock-camera mode the app uploads only `footage-mock/` and only to `127.0.0.1`; with the real
+camera, only real data and only over Tailscale. The two never mix.
 
 Mock syncs fake a 5 s camera join. `MOCK_DELAY=1 python3 tools/mockcam.py 18091` makes every
 response slow, like a weak link, which gives you time to try Cancel. Mock syncs go to `files/footage-mock/`, separate from real data. Switching between the mock and

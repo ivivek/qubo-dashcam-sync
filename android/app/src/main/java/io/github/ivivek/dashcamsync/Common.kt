@@ -45,6 +45,30 @@ class Prefs(c: Context) {
         get() = p.getLong("last_ok_at", 0)
         set(v) = p.edit().putLong("last_ok_at", v).apply()
 
+    /** Upload to the Pi (DESIGN.md §2.5). The token is a secret: never logged. */
+    var uploadUrl: String                   // https://100.x.y.z:8443 ("" = uploads off)
+        get() = p.getString("upload_url", "") ?: ""
+        set(v) = p.edit().putString("upload_url", v).apply()
+    var uploadToken: String
+        get() = p.getString("upload_token", "") ?: ""
+        set(v) = p.edit().putString("upload_token", v).apply()
+    var uploadPin: String                   // SHA-256 fingerprint of the Pi's certificate
+        get() = p.getString("upload_pin", "") ?: ""
+        set(v) = p.edit().putString("upload_pin", v).apply()
+    var uploadPhotosOnMobile: Boolean
+        get() = p.getBoolean("upload_photos_mobile", false)
+        set(v) = p.edit().putBoolean("upload_photos_mobile", v).apply()
+    var uploadBlocked: Boolean              // token rejected / certificate changed: wait for new settings
+        get() = p.getBoolean("upload_blocked", false)
+        set(v) = p.edit().putBoolean("upload_blocked", v).apply()
+    var uploadAt: Long                      // last upload result
+        get() = p.getLong("upload_at", 0)
+        set(v) = p.edit().putLong("upload_at", v).apply()
+    var uploadText: String                  // starts with ✅ / ⏳ / ❌
+        get() = p.getString("upload_text", "") ?: ""
+        set(v) = p.edit().putString("upload_text", v).apply()
+    val uploadConfigured get() = uploadUrl.isNotEmpty() && uploadToken.isNotEmpty() && uploadPin.isNotEmpty()
+
     companion object {
         /** Synced data: Android/data/<app>/files/footage (same tree as the Pi's footage/). */
         fun footage(c: Context) = File(c.getExternalFilesDir(null), "footage")
@@ -77,6 +101,13 @@ object SyncStatus {
     @Volatile var phase = ""                // "Joining camera", "GPS", "Photos", ...
     @Volatile var done = 0
     @Volatile var total = 0                 // 0 = no count yet (indeterminate)
+}
+
+/** Live upload state for the UI. */
+object UploadStatus {
+    @Volatile var running = false
+    @Volatile var done = 0
+    @Volatile var total = 0
 }
 
 /** Camera file server (see DESIGN.md §1.4). */

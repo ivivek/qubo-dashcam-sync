@@ -413,6 +413,9 @@ Not in the repo: the Pi's Tailscale address and name, the token and the fingerpr
 ### 2.6 Later
 
 - Share / Export a day's GPX (open it in a map app).
+- QR code pairing for uploads (§2.5.4): the Pi installer prints the URL, token and fingerprint as a
+  QR code in the terminal; Settings → Upload to Pi scans it. Needed for release builds:
+  `tools/pair-phone.sh` works with debug builds only.
 - Home-screen widget or Quick Settings tile (works without NFC).
 - Clip requests in the app (longer time limit, "keep ignition on").
 - Trips view: distance, timelapse strip, open the GPX in a map app.

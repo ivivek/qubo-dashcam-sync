@@ -49,3 +49,11 @@ NOTIFY_EMPTY=0
 # debug   = 🟢 watcher started, 📡 camera detected, 🔗 joined, ✅/❌ transfer, 🔌 disconnected, + summary
 # summary = only the end-of-session summary (switch to this once everything works)
 NOTIFY_LEVEL=debug
+
+# --- Phone upload receiver (receiver.py, see DESIGN.md 2.5) ---
+# Created by `python3 receiver.py --setup` - never share it. Empty = receiver not set up.
+RECEIVER_TOKEN=
+RECEIVER_PORT=8443
+# empty = the Pi's Tailscale address (only Tailscale or loopback addresses are accepted)
+RECEIVER_BIND=
+RECEIVER_MIN_FREE_MB=1024

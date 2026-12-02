@@ -267,10 +267,152 @@ the parked car (better than about −75 dBm; see README). Otherwise use the Andr
 - Debug builds against the mock camera write to `footage-mock/`, so fake GPS never mixes into real
   GPX.
 
-### 2.5 Later
+### 2.5 Upload to the Pi (receiver built and tested locally; service, installer and app not yet)
 
-- **Getting data off the phone:** `adb pull` from the laptop cron, a push to the Pi or laptop on
-  home Wi-Fi, or Syncthing.
+Gets the phone's synced data onto the Pi's `footage/`, so everything downstream works unchanged:
+- GPX per day;
+- the Telegram summary;
+- the laptop's hourly pull from the Pi.
+
+**Options considered:**
+
+| Option | Verdict |
+|---|---|
+| **Upload to a receiver on the Pi over Tailscale** | **Chosen**: private, automatic, fits the existing pipeline |
+| Syncthing | Strong and no code, but other apps can't read the app's `Android/data` folder on Android 11+, so data would have to move to shared storage (visible to other apps), plus an extra app to run |
+| Share / Export button | Useful on its own later (open a GPX in a map app); manual, not a sync |
+| Cloud drive (Google Drive, Dropbox) | Location history would go to a third party; needs OAuth and libraries |
+| Laptop pulls via `adb` | Developer stopgap only |
+
+#### 2.5.1 Network: Tailscale only
+
+```
+phone app  --HTTPS (pinned cert) over Tailscale-->  receiver.py on the Pi (100.x.y.z:8443)  -->  footage/
+```
+
+- **Pi:** the receiver binds only to the Pi's Tailscale IPv4 (`tailscale ip -4`, retried until
+  Tailscale is up). It never binds to `0.0.0.0` or the Ethernet/Wi-Fi address, so devices on the home
+  network can't even connect.
+- **App:** uploads only if both are true; otherwise it waits and retries, and never falls back:
+  - the target host is a Tailscale address (`100.64.0.0/10`) or a `*.ts.net` name;
+  - the active network has `TRANSPORT_VPN`.
+- **Optional:** a Tailscale ACL allowing only the phone to reach the Pi's port 8443.
+- Uploads therefore work anywhere the phone has internet, not just at home:
+  - GPS (tiny) goes on any network;
+  - photos go only on unmetered networks, unless *"Upload photos on mobile data"* is on (default
+    off).
+
+#### 2.5.2 Security layers (defence in depth on top of Tailscale)
+
+| Layer | Rule |
+|---|---|
+| TLS | Self-signed ECDSA P-256 certificate generated on the Pi at install (`openssl`, 10 years). Key file mode 600, owner `pi`. Python `ssl` server context, TLS 1.2+. |
+| Certificate pinning | The app trusts only the SHA-256 fingerprint of that certificate, entered once at pairing. Hostname checks are replaced by the pin. Pin mismatch → uploads stop: "Pi certificate changed". Self-signed is preferred over Tailscale's own HTTPS certificates, whose machine names appear in public certificate logs. |
+| Token | `secrets.token_urlsafe(32)`, sent as `Authorization: Bearer …` and compared with `hmac.compare_digest`. Stored in `dashcam.conf` (`RECEIVER_TOKEN`, mode 600) and in the app's private settings. Never logged. |
+| Upload-only | No listing or download endpoints. The only other request is an authenticated `GET /ping` → `ok`, for "Test connection". |
+| Path whitelist | See 2.5.3. Anything else → 400. No `..`, no absolute paths, the resolved path must stay inside `DEST`. |
+| Write rules | Photos are write-once. GPS uploads must extend the stored file (append-only, see 2.5.3), so existing tracks can't be damaged, even with a leaked token. |
+| Limits | Max 2 MB per file. Refuse uploads (507) when free disk would drop below 1 GB. |
+| Integrity | `X-Sha256` header with the body's hash. Mismatch → 400, nothing written. Writes go to `.part`, then fsync and rename. |
+| Process | Own systemd service `dashcam-receiver`, `User=pi`, standard library only, separate from the camera watcher (runs whether or not the watcher is used). Writes only inside `DEST`. |
+
+**What a leaked token can do:** add new files that pass the whitelist. It can't read anything,
+overwrite photos or damage GPS tracks. Fix: regenerate the token (`install-pi.sh` option) and
+re-pair.
+
+#### 2.5.3 Protocol
+
+`PUT /upload/<relpath>`: the body is the raw file, `<relpath>` is the same relative path as in
+`footage/`.
+
+Allowed `<relpath>` patterns (`<DEV>` = `[0-9A-F]{2}(_[0-9A-F]{2}){5}`, `<day>` = `dd-Mon-yyyy`):
+
+```
+<DEV>/Recordings/<day>/GPS/G_<digits>.gps
+<DEV>/Timelapse/<day>/DRIVE_MODE/<digits>/timelapse_<digits>.jpeg
+<DEV>/Images/<day>/EVENT_<14 digits>.jpeg
+```
+
+The GPX isn't uploaded; the Pi builds it.
+
+| Case | Response |
+|---|---|
+| New file stored | 201 |
+| Same content already there (photo, or GPS of equal size and hash) | 200, nothing written |
+| GPS: the new body starts with the stored bytes and is longer (file grew) | 201, replaced |
+| GPS: the stored file starts with the new body (the Pi already has more of an open file) | 200, nothing written |
+| GPS: otherwise different from the stored file | 409, kept as is |
+| Photo exists with different content | 409, kept as is |
+| Bad or missing token | 401 |
+| Path not on the whitelist, or hash mismatch | 400 |
+| Too large / disk nearly full | 413 / 507 |
+
+**After uploads (on the Pi):** once no upload has arrived for 30 s, the receiver:
+- rebuilds the GPX files (`sync.py --gpx-only`, all days for now: it only reads small text files);
+- sends one Telegram line, e.g. `📱 Phone upload 10:00: GPS +3 files (+420 pts), 85 photos`, using
+  the same bot settings. Its own queue (`receiver/pending_telegram.json`, since it runs as `pi` and
+  the watcher's `state/` belongs to root) is retried while offline.
+
+Its log has one line per batch: counts only, no paths with dates, no tokens. Points are complete
+`T…` lines, so a file uploaded mid-line isn't counted twice.
+
+Files: `receiver/` next to the script (git-ignored, mode 700) holds `cert.pem`, `key.pem` (600)
+and the Telegram queue. `python3 receiver.py --setup` creates the certificate and token if missing
+and prints the pairing info; `--new-token` replaces the token. Config keys in `dashcam.conf`:
+`RECEIVER_TOKEN`, `RECEIVER_PORT` (8443), `RECEIVER_BIND` (empty = `tailscale ip -4`; only
+Tailscale or loopback addresses are accepted), `RECEIVER_MIN_FREE_MB` (1024), `RECEIVER_QUIET` (30).
+
+#### 2.5.4 App side
+
+- **Pairing (Settings → Upload):**
+  - URL, e.g. `https://100.x.y.z:8443`, token, and certificate fingerprint, all printed by the Pi
+    installer;
+  - **Test connection** (`GET /ping`);
+  - later: scan them as a QR code.
+- **What's pending:** `uploaded.json` maps each file to the size acknowledged by the Pi. A file is
+  pending if it's new or has grown (GPS). GPS first, then photos newest first.
+- **When:** a `JobScheduler` job after every sync and whenever the network comes back, with
+  exponential backoff:
+  - GPS: any network;
+  - photos: unmetered only, unless the setting allows mobile data.
+- **Errors:**
+  - 409 → log it, mark the file as skipped, don't retry;
+  - 401 or pin mismatch → stop and show it on Home: "Token rejected" / "Pi certificate changed";
+  - network errors → retry later.
+- **Home:** "Uploaded ✓ 2 min ago" or "12 files waiting for Tailscale", plus an "Upload now" button.
+- **Platform APIs only:** `HttpsURLConnection` with a custom `X509TrustManager` for the pin; no
+  libraries, like the rest of the sync path.
+
+#### 2.5.5 Compatibility with the Pi watcher
+
+- Both write the same `footage/` tree. They rarely overlap: the camera likely allows one client at
+  a time, so the Pi doesn't sync while the phone does.
+- The receiver never touches the Pi's `.sync_state.json`.
+  - When the Pi watcher syncs later, uploaded photos already exist and are skipped.
+  - Open GPS files are compared by size and fetched again if the camera has more.
+- The phone keeps its own state (`.sync_state.json` + `uploaded.json`). Each side stays incremental.
+
+#### 2.5.6 Tests (before the real Pi)
+
+- **`receiver.py`, run locally on a high port with a test certificate and token**
+  (`python3 tools/test_receiver.py`, port 18443, temp folder). It uploads synthetic files and checks:
+  - 201, 200 and 409 on the right cases;
+  - GPS append-only;
+  - path traversal and bad tokens rejected;
+  - the hash check;
+  - the disk limit (simulated);
+  - the batch summary.
+- **App uploader:** JVM tests of the pending/acknowledged logic. Then on the phone against the local
+  receiver (`adb reverse`, the test certificate pinned): mock sync → upload → repeat = nothing
+  pending.
+- **The Pi watcher must still pass its `sync.py` mock run** (CLAUDE.md workflow).
+
+Not in the repo: the Pi's Tailscale address and name, the token and the fingerprint. They go in
+`CLAUDE.local.md` / `dashcam.conf` only.
+
+### 2.6 Later
+
+- Share / Export a day's GPX (open it in a map app).
 - Home-screen widget or Quick Settings tile (works without NFC).
 - Clip requests in the app (longer time limit, "keep ignition on").
 - Trips view: distance, timelapse strip, open the GPX in a map app.

@@ -13,6 +13,7 @@ probe-*.log
 # Secrets / runtime state
 dashcam.conf
 state/
+receiver/
 
 __pycache__/
 *.pyc

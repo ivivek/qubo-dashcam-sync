@@ -12,6 +12,7 @@ camera on :8080. Contents (relative to start time):
   photos: timelapse every 12.3 s for the clip spans, one EVENT photo (fake JPEG bytes)
 MOCK_NOW=epoch (env): fixed "now", so a restarted mock serves the same files.
 MOCK_CUT=N (env): drop the connection after N bytes of each video, like a weak link.
+MOCK_DELAY=secs (env): wait this long before each response, like a slow camera link.
 MOCK_HOST=addr (env): bind address (default 127.0.0.1; with `adb reverse tcp:PORT tcp:PORT`
   a phone reaches it as 127.0.0.1:PORT).
 """
@@ -23,6 +24,7 @@ import time
 
 NOW = float(os.environ.get("MOCK_NOW", time.time()))   # fixed NOW = same files after restart
 CUT = int(os.environ.get("MOCK_CUT", 0))
+DELAY = float(os.environ.get("MOCK_DELAY", 0))
 DEV = "/HERO_IOTG/AA_BB_CC_DD_EE_FF/"
 FILES = {}          # path -> bytes
 
@@ -110,6 +112,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _send(self, head):
         grow()
+        if DELAY:
+            time.sleep(DELAY)
         if self.path.endswith("/"):
             body = listing(self.path)
             if body is None:

@@ -18,6 +18,7 @@ import java.nio.file.Files
 class CamSyncTest {
     private val url = System.getenv("MOCK_URL").orEmpty()
     private val open = { u: URL -> u.openConnection() as HttpURLConnection }
+    @Volatile private var cancelFlag = false
 
     private fun sync(dest: File, limitMs: Long, photos: Boolean = true) =
         CamSync(url, dest, open, log = { println("  log: $it") }).run(limitMs, photos)
@@ -58,6 +59,20 @@ class CamSyncTest {
         val rc = CamSync(url, Files.createTempDirectory("camsync").toFile(), open, cancelled = { true }).run(60_000)
         assertTrue(rc.cancelled)
         assertTrue(rc.summary().startsWith("⏹"))
+
+        // 4b. cancelled mid-photos via abort(): stops, nothing counted as failed, no error
+        var steps = 0
+        lateinit var cs: CamSync
+        cs = CamSync(url, Files.createTempDirectory("camsync").toFile(), open,
+            progress = { phase, _, _ -> if (phase == "Photos" && ++steps == 20) { cancelFlag = true; cs.abort() } },
+            cancelled = { cancelFlag })
+        val rm = cs.run(60_000)
+        println(rm.summary())
+        assertTrue(rm.cancelled)
+        assertEquals(null, rm.error)
+        assertEquals(0, rm.failed)
+        assertEquals(5, rm.gpsFiles)
+        assertTrue(rm.photos in 15..20)
 
         // 5. fresh folder, GPS only, short limit: GPS still arrives first
         val dest2 = Files.createTempDirectory("camsync").toFile()

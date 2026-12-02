@@ -78,7 +78,8 @@ adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity                 
 adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock ""                 # back to the real camera
 ```
 
-Mock syncs go to `files/footage-mock/`, separate from real data. Switching between the mock and
+Mock syncs fake a 5 s camera join. `MOCK_DELAY=1 python3 tools/mockcam.py 18091` makes every
+response slow, like a weak link, which gives you time to try Cancel. Mock syncs go to `files/footage-mock/`, separate from real data. Switching between the mock and
 the real camera clears the last result shown on the home screen.
 
 ## Use

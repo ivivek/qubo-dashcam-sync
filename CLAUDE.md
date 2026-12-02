@@ -69,8 +69,10 @@ known about the camera (ports, SD card layout, GPS format, timing).
     Keep it that way.
   - JUnit is used only for the JVM tests.
 - Build with `bash android/build.sh build|install|test`.
-- Flow: NFC tag → `TapActivity` (invisible; stays open until the Wi-Fi join finishes, because
-  Android only handles an app's Wi-Fi request while the app is in the foreground) →
+- Flow: NFC tag or Sync now → `TapActivity` (a small "Connecting to dashcam…" dialog with Cancel;
+  stays open until the Wi-Fi join finishes, because Android only handles an app's Wi-Fi request
+  while the app is in the foreground. It's visible on purpose: an invisible activity blocks taps on
+  the screen below) →
   `SyncService` (foreground service) → camera network via `WifiNetworkSpecifier`, with traffic sent
   over that network only → `CamSync` → release the network → notification.
 - `CamSync.kt` is the sync logic: a port of `sync.py`'s GPS and photo parts, with the same folder
@@ -83,6 +85,10 @@ known about the camera (ports, SD card layout, GPS format, timing).
   - `adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock 127.0.0.1:18091`
     switches to the mock camera (`--es mock '""'` switches back), and starting `TapActivity`
     without the extra syncs;
+  - mock syncs fake a 5 s join (so the dialog and Cancel can be tested); `MOCK_DELAY=1` on
+    `mockcam.py` slows every response, like a weak link;
+  - `adb reverse` drops when the phone reconnects. If mock syncs say "camera is still starting",
+    re-run it;
   - mock data goes to `footage-mock/` and must never mix with real data (GPX files are built
     from every GPS file of a day).
 - UI state that the service writes (`SyncStatus`, last result in `Prefs`) is polled by the screens

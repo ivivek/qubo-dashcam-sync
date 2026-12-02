@@ -53,18 +53,21 @@ class SyncService : Service() {
         }
     }
 
+    @Volatile private var engine: CamSync? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
             if (running) {
                 cancel = true
+                engine?.abort()
                 AppLog.add(this, "cancel requested")
             } else stopSelf()
             return START_NOT_STICKY
         }
         channels()
-        startForeground(ID_PROGRESS, progressNote("Connecting to camera…", 0, 0),
+        startForeground(ID_PROGRESS, progressNote("Connecting to camera…", 0, 0, downloading = false),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (running) return START_NOT_STICKY
         running = true
@@ -89,8 +92,12 @@ class SyncService : Service() {
     private fun run(source: String) {
         val prefs = Prefs(this)
         if (BuildConfig.DEBUG && prefs.mockHost.isNotBlank()) {    // test build: mock camera, no Wi-Fi join
-            joinDone()
             AppLog.add(this, "sync start ($source), mock camera")
+            progress("Joining camera", 0, 0)                       // pretend join: TapActivity stays 5 s
+            val t0 = SystemClock.elapsedRealtime()
+            while (!cancel && SystemClock.elapsedRealtime() - t0 < 5_000) Thread.sleep(200)
+            joinDone()
+            if (cancel) return finish("⏹ Cancelled")
             return sync(prefs, "http://${prefs.mockHost.trim()}", { it.openConnection() as HttpURLConnection }, null)
         }
         if (prefs.ssid.isEmpty()) {
@@ -167,11 +174,14 @@ class SyncService : Service() {
 
         // Mock data in its own folder: fake GPS must never mix into a real day's GPX.
         val dest = if (joinS == null) Prefs.footageMock(this) else Prefs.footage(this)
-        val r = CamSync(base, dest, open,
+        val cs = CamSync(base, dest, open,
             log = { AppLog.add(this, it) },
             progress = { phase, done, total -> progress(phase, done, total) },
             cancelled = { cancel },
-        ).run(prefs.timeLimitS * 1000L, prefs.photos)
+        )
+        engine = cs
+        val r = cs.run(prefs.timeLimitS * 1000L, prefs.photos)
+        engine = null
         if (r.error != null) {
             AppLog.add(this, "sync error: ${r.error}")
             r.error = "Lost the camera during the sync. Tap again: nothing is lost, it carries on."
@@ -199,7 +209,8 @@ class SyncService : Service() {
         SyncStatus.done = done
         SyncStatus.total = total
         val text = if (total > 0) "$phase ${done + 1} of $total" else "$phase…"
-        getSystemService(NotificationManager::class.java).notify(ID_PROGRESS, progressNote(text, done, total))
+        getSystemService(NotificationManager::class.java)
+            .notify(ID_PROGRESS, progressNote(text, done, total, downloading = total > 0))
     }
 
     private fun channels() {
@@ -214,12 +225,13 @@ class SyncService : Service() {
     private fun openApp() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
         PendingIntent.FLAG_IMMUTABLE)
 
-    private fun progressNote(text: String, done: Int, total: Int): Notification {
+    /** Download animation only while files are coming in; joining/waiting shows a static icon. */
+    private fun progressNote(text: String, done: Int, total: Int, downloading: Boolean): Notification {
         val stop = PendingIntent.getService(this, 1,
             Intent(this, SyncService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CH_PROGRESS)
-            .setSmallIcon(android.R.drawable.stat_sys_download)     // animated: only while running
-            .setContentTitle("Syncing dashcam · keep the ignition on")
+            .setSmallIcon(if (downloading) android.R.drawable.stat_sys_download else R.drawable.ic_stat_connect)
+            .setContentTitle(if (downloading) "Syncing dashcam · keep the ignition on" else "Connecting to dashcam…")
             .setContentText(text)
             .setProgress(total, done, total == 0)
             .setOngoing(true)

@@ -81,6 +81,7 @@ class CamSync(
     private class Entry(val path: String, val listedSize: String)
 
     private val r = Result()
+    @Volatile private var current: HttpURLConnection? = null   // for abort()
     private var deadline = 0L
     private val closed = mutableSetOf<String>()          // GPS files that can't change any more
     private val gpsDone = mutableSetOf<String>()         // GPS day folders with every file closed
@@ -105,7 +106,8 @@ class CamSync(
             syncGps(devs)
             if (photos && !outOfTime()) syncPhotos(devs)
         } catch (e: Exception) {
-            r.error = "${e.javaClass.simpleName}: ${e.message}"
+            if (cancelled()) r.cancelled = true            // abort() cut a request: not an error
+            else r.error = "${e.javaClass.simpleName}: ${e.message}"
         } finally {
             saveState()
             try {
@@ -168,6 +170,7 @@ class CamSync(
             r.gpxDays += name(remote.substringBeforeLast("/GPS/"))
             if (older) closed += remote
         } catch (e: Exception) {
+            if (cancelled()) return
             r.failed++
             log("gps failed: ${name(remote)} (${e.javaClass.simpleName})")
         }
@@ -213,6 +216,7 @@ class CamSync(
                 r.bytes += download(item.second, local(item.second))
                 r.photos++
             } catch (e: Exception) {
+                if (cancelled()) break
                 r.failed++
                 log("photo failed (${e.javaClass.simpleName})")
             }
@@ -221,10 +225,16 @@ class CamSync(
         for ((day, fs) in files) if (day.ms != newestMs && fs.all { local(it).exists() }) photoDone += day.path
     }
 
+    /** Cancel from another thread: cut the request in flight instead of waiting for it to finish. */
+    fun abort() {
+        current?.disconnect()
+    }
+
     // ------------------------------------------------------------------ HTTP
 
     private fun conn(path: String, method: String = "GET"): HttpURLConnection {
         val c = open(URL(base + path.replace(" ", "%20")))
+        current = c
         c.requestMethod = method
         c.connectTimeout = 5_000
         c.readTimeout = 15_000                               // per read: a dead link fails fast

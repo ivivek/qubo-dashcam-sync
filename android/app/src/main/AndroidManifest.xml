@@ -34,11 +34,12 @@
             </intent-filter>
         </activity>
 
-        <!-- Invisible: opened by the NFC tag (also over the lock screen), starts the sync, closes. -->
+        <!-- Small "Connecting…" dialog: opened by the NFC tag (also over the lock screen) or Sync now,
+             starts the sync, closes once the camera Wi-Fi is joined. -->
         <activity
             android:name=".TapActivity"
             android:exported="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:theme="@style/TapDialog"
             android:showWhenLocked="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""

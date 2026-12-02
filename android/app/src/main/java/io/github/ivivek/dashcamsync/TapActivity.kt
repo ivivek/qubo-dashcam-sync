@@ -9,12 +9,19 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Starts a sync: opened by the NFC tag or the app's Sync now button. Shows nothing. It stays open
- * until the Wi-Fi join finishes, because Android only handles an app's Wi-Fi request while the app
- * is in the foreground.
+ * Starts a sync: opened by the NFC tag or the app's Sync now button. A small "Connecting to
+ * dashcam…" dialog with Cancel stays open until the Wi-Fi join finishes, because Android only
+ * handles an app's Wi-Fi request while the app is in the foreground. (Visible on purpose: an
+ * invisible activity would block taps on the screen below for the 5–15 s of the join.)
  *
  * Wi-Fi off: apps can't switch it on (Android 10+), so it opens the Wi-Fi settings page and syncs
  * once the user comes back with Wi-Fi on. (Not the Wi-Fi quick panel: on some phones it renders
@@ -85,10 +92,46 @@ class TapActivity : Activity() {
     }
 
     private fun startSync() {
+        showConnecting()
         SyncService.onJoinDone = { main.post { finish() } }
         SyncService.start(this, source)
         main.postDelayed({ finish() }, 75_000)     // safety net
     }
+
+    /** Platform views only (the sync path stays library-free). */
+    private fun showConnecting() {
+        val dp = resources.displayMetrics.density
+        val pad = (24 * dp).toInt()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad / 3)
+        }
+        col.addView(TextView(this).apply {
+            text = "Connecting to dashcam…"
+            textSize = 20f
+        })
+        col.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            setPadding(0, pad / 2, 0, pad / 3)
+        })
+        col.addView(TextView(this).apply { text = "Usually 5–15 s. Keep the ignition on." })
+        col.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text = "Cancel"
+            setOnClickListener { cancelSync() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { gravity = Gravity.END; topMargin = pad / 2 })
+        setContentView(col)
+        window.setLayout((resources.displayMetrics.widthPixels * 0.9).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        setFinishOnTouchOutside(false)
+    }
+
+    private fun cancelSync() {
+        SyncService.cancel(this)
+        finish()
+    }
+
+    @Deprecated("Back = Cancel: leaving before the join finishes would make it fail anyway")
+    override fun onBackPressed() = cancelSync()
 
     private fun needsWifi() = !(BuildConfig.DEBUG && Prefs(this).mockHost.isNotBlank())
     private fun wifiOn() = getSystemService(WifiManager::class.java).isWifiEnabled

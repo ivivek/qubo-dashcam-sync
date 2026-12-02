@@ -74,8 +74,9 @@ photos newest first, to `receiver.py` on the Pi over Tailscale (DESIGN.md §2.5)
   - a long photo backlog synced over several taps;
   - switching the ignition off mid-sync;
   - whether the phone returns to its normal network afterwards.
-- Upload to the Pi: tested with the mock camera and a local receiver (mock sync → upload → repeat
-  sends only the grown GPS file). Not yet over Tailscale to a real Pi.
+- Upload to the Pi: confirmed on one phone over Tailscale to a real Pi. It waited while the VPN was
+  off, then sent a GPS file and ~580 photos (~21 MB); files the Pi already had were answered "already
+  stored", and a repeat found nothing pending. Also tested with the mock camera and a local receiver.
 - A tap with the phone locked (screen on) works only on phones with a lock-screen NFC setting
   (log: `sync requested (nfc, phone locked)`).
 

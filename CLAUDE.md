@@ -89,6 +89,8 @@ known about the camera (ports, SD card layout, GPS format, timing).
   data (`footage-mock/`) only to `127.0.0.1`, real data only to Tailscale over the VPN. On the
   phone: `adb reverse tcp:18443 tcp:18443`, then `bash tools/devpair.sh`; `--es upload '""'` on
   `TapActivity` turns uploads off. Leave the phone with mock and uploads off after testing.
+  Real Pi: `bash tools/pair-phone.sh <pi> [new-token]` (the user runs it; the token is never printed).
+  Upload to the real Pi over Tailscale is confirmed on one phone.
 - On the phone, debug builds only:
   - `adb reverse tcp:18091 tcp:18091`;
   - `adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock 127.0.0.1:18091`

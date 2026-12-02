@@ -159,7 +159,7 @@ If `CAM_IFACE` is the adapter the Pi uses for internet:
 
 Please report results if you run this setup.
 
-### Phone uploads to the Pi (receiver, untested on a Pi)
+### Phone uploads to the Pi (receiver)
 
 `receiver.py` lets the Android app upload what it synced into the Pi's `DEST`, so phone data
 gets the same GPX files, Telegram line and laptop pull. It only listens on the Pi's
@@ -173,7 +173,9 @@ app side: Settings → Upload to Pi ([android/README.md](android/README.md)).
 3. Set `DEST_OWNER=<you>:<you>` in `dashcam.conf` if the watcher also runs, so folders it creates
    stay writable by the receiver.
 
-`sudo bash install-pi.sh receiver new-token` replaces the token (re-pair the app). Logs:
+`sudo bash install-pi.sh receiver new-token` replaces the token (re-pair the app). With a debug build
+connected over adb, `bash tools/pair-phone.sh user@pi-host [new-token]` pairs the app without typing
+(it reads the values on the Pi over ssh and never prints the token). Logs:
 `journalctl -u dashcam-receiver -f`. Security design: DESIGN.md §2.5. Local test:
 `python3 tools/test_receiver.py`.
 

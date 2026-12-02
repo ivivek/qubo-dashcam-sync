@@ -1,11 +1,20 @@
 # Dashcam Sync — Design
 
-Goal: **frictionless sync of dashcam data to the phone and on to my own server, so the data
-is always available without opening the Qubo app.**
-Priority 1: GPS / map data. Priority 1.5: timelapse photos. Priority 2 (later): video clips.
+Goal: **frictionless sync of dashcam data without the Qubo app, so the data is always available.**
+Priority 1: GPS / map data. Priority 1.5: timelapse photos. Priority 2: video clips (on request).
 
-Status (2026-11-13): camera fully probed from a laptop; GPS behaviour during a real drive
-still unknown (all data so far was captured with the car parked, no GPS fix).
+Two setups share the same camera knowledge (§1) and the same on-disk layout:
+
+| Setup | For whom | Friction |
+|---|---|---|
+| **Raspberry Pi garage watcher** (§1.12): `car_watch.py` + `sync.py` | Primary: anyone whose Pi (or a Wi-Fi adapter on it) can reach where the car parks | None: fully automatic. Also the only setup with video clips (Telegram `clip`). |
+| **Android app** (§2): sync on an NFC tap | Users whose home Wi-Fi/Pi can't reach the parked car | One tap per drive, ignition on |
+
+Both are maintained. The Pi setup must keep working even while it isn't the one in daily use.
+
+Status (2026-12): Pi watcher tested on Ethernet with the real camera (GPS, photos; clips limited by
+a weak garage link). Android app tested on one phone with the real camera (join, incremental sync,
+no prompt after pairing).
 
 ---
 
@@ -31,6 +40,8 @@ still unknown (all data so far was captured with the car parked, no GPS fix).
 | Client IP received | `192.168.1.11/24` (laptop) |
 | Ping RTT | ~10–40 ms |
 | Other hosts | none seen (ARP) |
+| Clients | **Probably one at a time**: when the phone joined, the Pi (already connected) lost the camera 4 s later. Avoid running the Pi watcher and the app at once. |
+| Join time | Pi (static IP, good signal): ~4 s. Phone (`WifiNetworkSpecifier`): ~5–13 s. With the camera already on, the file server answers immediately. |
 
 ### 1.3 Open ports (full TCP scan)
 
@@ -193,7 +204,10 @@ live-view path on 554 (every guess → 400).
 | `car_watch.py` | Raspberry Pi garage watcher: detects camera SSID, joins it (NetworkManager), runs `sync.py` repeatedly until the camera disappears, sends a Telegram summary (points, km, photos, storage) |
 | `dashcam.conf.example`, `dashcam-watch.service`, `install-pi.sh` | Config template, systemd unit, installer for the watcher |
 
-### 1.12 Garage sync on Raspberry Pi (implemented, alternative to the phone app)
+### 1.12 Garage sync on Raspberry Pi (implemented, primary setup)
+
+The most frictionless setup: nothing to do per drive. Use it whenever the Pi can get a usable link to
+the parked car (better than about −75 dBm; see README). Otherwise use the Android app (§2).
 
 - Pi scans for the camera SSID every 15 s. Session = camera visible → camera gone (arrival: until ~1 min after ignition off; departure: until the car leaves range).
 - Camera NM profile: `never-default`, no DNS, no autoconnect → home routing untouched. With one Wi-Fi adapter the Pi leaves home Wi-Fi during the session and reconnects after; a 2nd USB adapter avoids that and can sit nearer the car.
@@ -203,97 +217,65 @@ live-view path on 554 (every guess → 400).
 
 ---
 
-## 2. Android app — requirements
+## 2. Android app (implemented): for when the Pi can't reach the car
 
-### 2.1 Goal & priorities
+### 2.1 Flow
 
-- **Frictionless:** after a one-time setup, data syncs with zero taps in normal use.
-- **Always available:** at any moment the server has GPS data up to at least the previous trip.
-- **P1: GPS/map data.**
-- **P1.5: timelapse photos** — a cheap visual record of each trip (~6.5 MB/h).
-- **P2 (later): video clips.**
-- Architecture must allow P1.5 and P2 without redesign (same downloader, per-type enable switches).
+1. Before switching off the ignition, the user unlocks the phone and taps it on an NFC sticker in
+   the car. **Sync now** in the app does the same.
+2. `TapActivity` shows a small "Connecting to dashcam…" dialog with Cancel. Android only handles an
+   app's Wi-Fi request while the app is in the foreground, so the dialog stays until the join
+   finishes. (An invisible activity was tried first: it blocked taps on the screen below.)
+3. If Wi-Fi is off, the dialog opens the Wi-Fi settings page instead: apps can't switch Wi-Fi on.
+   Coming back with Wi-Fi on starts the sync.
+   - The Wi-Fi quick panel isn't used: on some phones it renders without its switch.
+4. `SyncService` (foreground service, type `connectedDevice`):
+   - joins the camera with `WifiNetworkSpecifier` (SSID + BSSID + passphrase) and sends its traffic
+     over that network only, so mobile data stays the phone's internet;
+   - waits for the file server (up to 45 s);
+   - runs `CamSync`, then releases the network.
+5. Result notification: "OK to switch off" ✅, partly synced ⚠️ (time limit), cancelled ⏹ or
+   failed ❌, with a plain-words reason.
 
-### 2.2 Sync triggers
+### 2.2 One-time setup (in-app wizard)
 
-| Trigger | Behaviour |
-|---|---|
-| **Car Bluetooth connects** (primary, automatic) | Camera is booting with ignition → retry joining its AP for up to ~2 min, then sync everything not yet synced (covers the previous trip, any date folders since last sync). Silent; notify only on failure. |
-| **Widget "Sync now" button** (manual, end of trip) | Sync the trip just finished while ignition is still on. Widget shows *Syncing… keep ignition on* → *✓ Done – safe to switch off* + vibration. Expected ~10–20 s. |
-| Missed / interrupted sync | Nothing lost: next Bluetooth-connect sync picks up the remainder (incremental by file size). |
+1. Camera Wi-Fi name and password.
+2. **Companion-device pairing** with the camera AP (`CompanionDeviceManager`, `WifiDeviceFilter`).
+   After pairing, Android approves later joins to that BSSID **without a "Connect?" prompt**
+   (confirmed on a real phone).
+3. Write the NFC sticker: NDEF URI `dashcamsync://sync` + Android Application Record. It holds no
+   secrets.
+4. Phone checks: NFC on, notifications allowed, battery-optimisation exemption.
+   - Many phones read NFC tags only when unlocked (no lock-screen NFC setting). Then the routine is
+     fingerprint unlock + tap.
 
-Not planned: sync on Bluetooth *disconnect* (races the camera's 1-minute shutdown).
+### 2.3 Sync (`CamSync.kt`)
 
-### 2.3 Sync behaviour
+- A port of `sync.py`'s GPS and photo logic, platform-free so JVM tests run it against
+  `tools/mockcam.py`.
+- GPS first, newest trip first, then the newest photos, within a time limit (default 60 s,
+  30–300 s). The rest waits for the next tap.
+- Same state as `sync.py` (`closed`, `done_dirs`), plus `photo_done_dirs` (past photo days fully
+  downloaded are not listed again). Growing GPS files are re-fetched only when their size changes.
+- Cancel cuts the request in flight. Files already downloaded are kept.
+- GET/HEAD only.
 
-1. Join camera Wi-Fi via `WifiNetworkSpecifier` (SSID + password); no prompt thanks to a CompanionDeviceManager association. Bind only camera traffic to that network; mobile data stays the default route.
-2. List only what's needed: `Recordings/` → date folders newer than or equal to last synced date → `GPS/`.
-3. For each `.gps`: `HEAD` → if new or `Content-Length` changed → download whole file (small) and store.
-4. Release the camera network as soon as done (timeout ~45 s for manual sync).
-5. Never touch the newest in-progress `VIDEO_*` (relevant for P2).
-6. Never use PUT/DELETE on the camera.
+### 2.4 Storage
 
-### 2.4 Local storage
+- `Android/data/io.github.ivivek.dashcamsync/files/footage/`: the same tree as the Pi's `footage/`,
+  plus `gpx/<day>.gpx`. Deleted when the app is uninstalled.
+- Debug builds against the mock camera write to `footage-mock/`, so fake GPS never mixes into real
+  GPX.
 
-- Raw `.gps` files in app-private storage, keyed by `<device-MAC>/<date>/<file>`.
-- Small DB (Room): per file — remote path, size, last-synced time, upload state; per device — last sync result.
-- Optional (after drive data): parsed points table for an in-app map.
+### 2.5 Later
 
-### 2.5 Upload to my server
-
-- WorkManager job, constraint *network connected*, exponential retry; runs after every sync and whenever internet returns.
-- Upload **raw `.gps` files**; server parses (keeps the app independent of the GPS format, which is not fully known yet).
-- **Idempotent:** server stores each file by `(device, path)` and **replaces** it on re-upload (files grow between syncs).
-- Proposed API (to confirm / adapt to existing server):
-  ```
-  PUT /api/v1/devices/{mac}/files/{path}      body: raw file bytes
-      Authorization: Bearer <token>
-      X-File-Mtime: <epoch-ms>                 -> 200/201
-  ```
-- Server-side: parse points, split trips on gaps > 5 min (camera's own trip rule), drop points with 0 satellites.
-
-### 2.6 Widget & UI
-
-- Home-screen widget: *Sync now* button, last sync time, status (OK / syncing / error).
-- Settings: camera SSID + password, server URL + token, car Bluetooth device picker, enable timelapse sync (P1.5), enable video sync (P2, off).
-- Status/history screen: last syncs, files pending upload, errors.
-
-### 2.7 Android constraints & one-time setup
-
-- One-time: CompanionDeviceManager pairing with camera AP, permissions (nearby Wi-Fi devices / location, notifications, Bluetooth connect), **battery-optimisation exemption** (needed on Xiaomi/Oppo/Vivo/Realme/Samsung).
-- Cleartext HTTP must be allowed for `192.168.1.1` only (`network_security_config`).
-- Bluetooth `ACL_CONNECTED` is allowed as a manifest broadcast; sync runs as an expedited job / foreground service (`connectedDevice`/`dataSync`).
-- Possible conflict with **wireless Android Auto** (uses Wi-Fi) — test.
-- Network on camera AP has no internet; Android may flag it — the specifier request keeps it scoped to the app.
-
-### 2.8 P1.5 — timelapse photos
-
-- Synced after GPS in the same session (GPS always first, so a short sync window still gets the map data).
-- Incremental: list `Timelapse/<date>/DRIVE_MODE/*/`, download only files not yet stored (JPEGs never change once written).
-- Time budget: at 0.12–0.5 MB/s an hour of driving (~6.5 MB) takes ~15–55 s → fine on the Bluetooth-connect sync; on the manual end-of-trip sync, download as many as fit in the window and leave the rest for the next sync.
-- Optional photo-skip (e.g. keep every 2nd/5th) to reduce volume.
-- Upload: same idempotent PUT per file; allowed on mobile data by default (small), switch to Wi-Fi-only in settings.
-- Server/app use: show photos along the route on the map by matching photo epoch-ms to the nearest GPS point.
-- Privacy: real camera imagery — stored only in app-private storage and on my server.
-- Settings: *Sync timelapse photos* (on/off), *Upload photos on mobile data* (on/off), local retention (days).
-
-### 2.9 P2 — video (later)
-
-- Same downloader, Range-resume, skip in-progress clip, verify `moov` present before accepting.
-- ~4.4 MB/min at 0.12–0.5 MB/s → video must sync **during the drive** in the background (camera AP only, never mobile data for the download), opt-in, with storage cap and per-trip selection.
-- Upload to server only on unmetered Wi-Fi.
-
-### 2.10 Non-functional
-
-- Privacy: data goes only to my server; no third-party analytics.
-- Robust to camera firmware changes: log/report unexpected listing or file formats instead of failing silently.
-- Battery: no polling/scanning loops; event-driven only.
-
-### 2.11 Still needed from me
-
-- [ ] Phone model + Android version
-- [ ] Car Bluetooth present? Wireless Android Auto used?
-- [ ] Server: existing API details, or build a minimal one (language?)
+- **Getting data off the phone:** `adb pull` from the laptop cron, a push to the Pi or laptop on
+  home Wi-Fi, or Syncthing.
+- Home-screen widget or Quick Settings tile (works without NFC).
+- Clip requests in the app (longer time limit, "keep ignition on").
+- Trips view: distance, timelapse strip, open the GPX in a map app.
+- Bluetooth-connect trigger (no tap), if background Wi-Fi joins turn out to be allowed.
+- Release build and APK for other Qubo users.
 
 ---
 

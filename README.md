@@ -2,7 +2,7 @@
 
 Sync a **Qubo GPS dashcam** without the phone app. Two ways:
 
-| | **Raspberry Pi in the garage** (recommended if it can reach the car) | **Android app, sync on NFC tap** |
+| | **Raspberry Pi in the garage** (recommended: the most frictionless, if it can reach the car) | **Android app, sync on NFC tap** (when the Pi can't reach the car) |
 |---|---|---|
 | How | The Pi watches for the camera's Wi-Fi, joins whenever the car is home with the ignition on, downloads what's new, and sends Telegram notifications | Park, unlock the phone, tap it on an NFC sticker. It joins the camera, downloads what's new, and shows a notification |
 | Effort per trip | None, fully automatic | One tap, ignition still on, wait for ✅ (~10–60 s) |

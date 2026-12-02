@@ -1,8 +1,11 @@
 # CLAUDE.md
 
-Qubo GPS dashcam sync without the Qubo app. Two setups:
-- a Raspberry Pi garage watcher (`car_watch.py` + `sync.py`), working today;
-- an Android app (`android/`) that syncs on an NFC tap. It's meant to replace the Pi.
+Qubo GPS dashcam sync without the Qubo app. Two setups, both maintained:
+- **Raspberry Pi garage watcher** (`car_watch.py` + `sync.py`): the primary, most frictionless
+  setup, fully automatic whenever the Pi can reach the parked car. It must keep working even when
+  it isn't the one in daily use. Don't remove it or let shared changes break it.
+- **Android app** (`android/`): sync on an NFC tap, for users whose Wi-Fi/Pi can't reach the parked
+  car.
 
 See README.md for usage and DESIGN.md for everything
 known about the camera (ports, SD card layout, GPS format, timing).
@@ -101,6 +104,10 @@ known about the camera (ports, SD card layout, GPS format, timing).
   Its data folder can be listed via adb (names and sizes only), but never read the files in it.
 
 ## Workflow
+
+- **Shared pieces** (`tools/mockcam.py`, the `footage/` layout, `.sync_state.json` keys, DESIGN.md
+  camera facts) serve both setups. After changing them, run `sync.py` against the mock (GPS,
+  `--images`, a repeat pass, `--clips`) to confirm the Pi path still works.
 
 - **Commit or push only when asked.** Commit as the repo's local identity, which is already set.
 - **Deploy to the Pi:** rsync the repo (excluding `.gitignore` entries and `.git`), then restart

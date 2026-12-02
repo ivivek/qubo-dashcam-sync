@@ -1,7 +1,10 @@
 # Dashcam Sync (Android)
 
-Goal: replace the garage Pi with the phone. You park, tap the phone on an NFC sticker, the phone
-pulls the new GPS tracks and photos from the camera, and a notification says when it's done. You
+For users whose home Wi-Fi or Pi can't reach the parked car. If a Pi can reach it, the garage Pi
+watcher (see the main README) is more frictionless: it needs no action at all.
+
+You park, tap the phone on an NFC sticker, the phone pulls the new GPS tracks and photos from the
+camera, and a notification says when it's done. You
 don't need to open the app.
 
 A tap does the following:
@@ -50,9 +53,10 @@ The sync logic (`CamSync.kt`) is a port of the GPS and photo parts of `sync.py`:
 - If Wi-Fi is off, a tap opens the Wi-Fi settings page. Apps can't switch Wi-Fi on themselves. Turn
   it on and go back, and the sync starts. The settings page is used instead of the Wi-Fi quick
   panel, because on some phones the panel shows no switch.
+- Cancel works in the Connecting dialog and on Home. Tested with the mock camera, including mid-
+  download; not yet with the real camera.
 - Not tested on the real camera yet:
   - a long photo backlog synced over several taps;
-  - Cancel;
   - switching the ignition off mid-sync;
   - whether the phone returns to its normal network afterwards.
 - A tap with the phone locked (screen on) works only on phones with a lock-screen NFC setting

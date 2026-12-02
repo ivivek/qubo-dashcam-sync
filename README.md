@@ -70,7 +70,8 @@ Rough data per driving hour: GPS ~200 kB, photos ~6.5 MB, video ~260 MB. The cam
 |---|---|
 | `car_watch.py` | Pi watcher service (detect, join, sync, notify) |
 | `sync.py` | Downloader: `python3 sync.py [IP[:port]] [--images] [--video] [--state] [--gpx-only]` |
-| `install-pi.sh` | Installs the systemd service on the Pi |
+| `install-pi.sh` | Installs the systemd service on the Pi (`receiver` installs the upload receiver) |
+| `receiver.py` | Pi upload receiver for the phone app, over Tailscale (`dashcam-receiver.service`) |
 | `pull-from-pi.sh` | Copies new data from the Pi to another machine (rsync; cron-friendly): `bash pull-from-pi.sh user@pi-host` |
 | `dashcam.conf.example` | Config template (copied to `dashcam.conf`, which git ignores) |
 | `dashcam-watch.service` | systemd unit template |
@@ -157,6 +158,24 @@ If `CAM_IFACE` is the adapter the Pi uses for internet:
 - A second USB Wi-Fi adapter used only for the camera (`CAM_IFACE=wlan1`) avoids this.
 
 Please report results if you run this setup.
+
+### Phone uploads to the Pi (receiver, untested on a Pi)
+
+`receiver.py` lets the Android app upload what it synced into the Pi's `DEST`, so phone data
+gets the same GPX files, Telegram line and laptop pull. It only listens on the Pi's
+[Tailscale](https://tailscale.com) address, so the phone and Pi must be on the same tailnet. The
+app side isn't built yet.
+
+1. Install Tailscale on the Pi and the phone, and log both in to the same account.
+2. On the Pi: `sudo bash ~/dev/dashcam/install-pi.sh receiver`. It creates a TLS certificate and
+   token, installs `dashcam-receiver` (runs as your user, not root), and prints the URL, token and
+   certificate fingerprint to enter in the app. Keep the token private.
+3. Set `DEST_OWNER=<you>:<you>` in `dashcam.conf` if the watcher also runs, so folders it creates
+   stay writable by the receiver.
+
+`sudo bash install-pi.sh receiver new-token` replaces the token (re-pair the app). Logs:
+`journalctl -u dashcam-receiver -f`. Security design: DESIGN.md §2.5. Local test:
+`python3 tools/test_receiver.py`.
 
 ## Output
 

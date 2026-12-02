@@ -1,0 +1,18 @@
+[Unit]
+Description=Dashcam upload receiver (phone app -> Pi over Tailscale)
+After=tailscaled.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 __DIR__/receiver.py
+WorkingDirectory=__DIR__
+Restart=always
+RestartSec=30
+User=__USER__
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

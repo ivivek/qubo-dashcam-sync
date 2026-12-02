@@ -267,7 +267,7 @@ the parked car (better than about −75 dBm; see README). Otherwise use the Andr
 - Debug builds against the mock camera write to `footage-mock/`, so fake GPS never mixes into real
   GPX.
 
-### 2.5 Upload to the Pi (receiver built and tested locally; service, installer and app not yet)
+### 2.5 Upload to the Pi (receiver + installer built, tested locally only; app not yet)
 
 Gets the phone's synced data onto the Pi's `footage/`, so everything downstream works unchanged:
 - GPX per day;

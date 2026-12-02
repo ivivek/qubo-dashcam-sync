@@ -42,14 +42,21 @@ The sync logic (`CamSync.kt`) is a port of the GPS and photo parts of `sync.py`:
 - growing GPS files are fetched again only when their size changes;
 - only GET and HEAD requests are sent to the camera.
 
-## Open questions
+## Status
 
-| Question | Where to see the answer |
-|---|---|
-| Does a tag tap work with the phone locked (screen on)? Depends on the phone, see below | Log: `NFC tap received (phone locked)` |
-| After pairing once, does joining need a "Connect?" popup? | You see a popup on screen, or you don't |
-| How long does joining take? | Notification: `Joined camera in N s` |
-| Does the phone return to its normal Wi-Fi/mobile data afterwards? | Check the status bar |
+- Confirmed on one phone with the real camera:
+  - tap → join → sync works, and repeat taps fetch only the new files;
+  - after pairing once, there's no "Connect?" prompt.
+- If Wi-Fi is off, a tap opens the Wi-Fi settings page. Apps can't switch Wi-Fi on themselves. Turn
+  it on and go back, and the sync starts. The settings page is used instead of the Wi-Fi quick
+  panel, because on some phones the panel shows no switch.
+- Not tested on the real camera yet:
+  - a long photo backlog synced over several taps;
+  - Cancel;
+  - switching the ignition off mid-sync;
+  - whether the phone returns to its normal network afterwards.
+- A tap with the phone locked (screen on) works only on phones with a lock-screen NFC setting
+  (log: `sync requested (nfc, phone locked)`).
 
 ## Build and install
 

@@ -102,8 +102,10 @@ known about the camera (ports, SD card layout, GPS format, timing).
 - **Commands for the user:** short single lines, or a script plus `bash script.sh`. No heredocs.
 - **Status:** the Pi-on-Ethernet setup is tested. The Wi-Fi-only Pi, a second Wi-Fi adapter, real
   drive timing and clip fetching from the real camera are not tested yet.
-  - Android, tested on one phone: tap → join → list the card works. The full sync is tested only
-    against the mock camera.
+  - Android, tested on one phone with the real camera:
+    - tap → join → sync works, and repeat taps fetch only the new files;
+    - after pairing there's no "Connect?" popup.
+  - Not tested on the real camera yet: photo syncs across several taps, Cancel, ignition off
+    mid-sync, and whether the phone returns to its normal network.
   - The NFC tap needs the phone unlocked on phones without a lock-screen NFC setting.
-  - Unclear: whether pairing removes the "Connect?" popup.
   - Keep README's "Tested setups" honest.

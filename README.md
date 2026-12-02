@@ -34,9 +34,10 @@ car arrives / leaves  ->  Pi sees "DashCam GPS_<MAC>" Wi-Fi  ->  join  ->  sync 
 > - ✅ **Pi on Ethernet, `wlan0` used only for the camera**: tested and running.
 > - ⚠️ **Pi on Wi-Fi only** (the same adapter is used for home internet and the camera): implemented
 >   (the Pi leaves home Wi-Fi for the session and reconnects afterwards) but **not tested yet**.
-> - ⚠️ **Android app**: tested on one phone with the real camera: tap, join and card listing work.
->   The full GPS and photo sync is tested only against the mock camera so far. On phones without a
->   lock-screen NFC setting, the tap needs the phone unlocked.
+> - ⚠️ **Android app**: tested on one phone with the real camera. Tap → join → sync works, repeat
+>   taps fetch only new files, and after pairing there's no "Connect?" prompt. Longer photo
+>   backlogs, Cancel and ignition-off mid-sync aren't tested on the real camera yet. On phones without
+>   a lock-screen NFC setting, the tap needs the phone unlocked.
 
 ## How it works
 

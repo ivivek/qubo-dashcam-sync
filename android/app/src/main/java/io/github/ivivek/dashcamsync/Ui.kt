@@ -130,7 +130,7 @@ private fun HomeScreen(prefs: Prefs, tick: Int, onSettings: () -> Unit, onSetup:
             StatusChips(prefs, tick, onSetup)
             if (SyncStatus.running) RunningCard() else LastResultCard(prefs, tick)
             Button(
-                onClick = { SyncService.start(c, "button") },
+                onClick = { TapActivity.start(c, "button") },     // same path as a tap (Wi-Fi check)
                 enabled = !SyncStatus.running,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
             ) { Text("Sync now", style = MaterialTheme.typography.titleMedium) }

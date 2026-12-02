@@ -13,6 +13,7 @@ import android.net.MacAddress
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.IBinder
 import android.os.SystemClock
@@ -97,6 +98,10 @@ class SyncService : Service() {
             return finish("❌ Finish the setup first: open the app and enter the camera Wi-Fi.")
         }
         AppLog.add(this, "sync start ($source), paired=${prefs.bssid.isNotEmpty()}")
+        if (!getSystemService(WifiManager::class.java).isWifiEnabled) {
+            joinDone()
+            return finish("❌ Wi-Fi is off. Turn it on and tap again.")
+        }
         progress("Joining camera", 0, 0)
         val cm = getSystemService(ConnectivityManager::class.java)
         val spec = WifiNetworkSpecifier.Builder().setSsid(prefs.ssid).apply {

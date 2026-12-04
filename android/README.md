@@ -80,8 +80,8 @@ opened, or by itself within about 10 minutes.
   - a long photo backlog synced over several taps;
   - switching the ignition off mid-sync;
   - whether the phone returns to its normal network afterwards.
-- Pausing Tailscale during a sync: tested without the car (normal end, crash, notification button).
-  Not yet tested in a real sync with the camera.
+- Pausing Tailscale during a sync: confirmed in a real sync with the camera (paused, synced,
+  resumed, uploaded), plus crash and notification-button tests without the car.
 - Upload to the Pi: confirmed on one phone over Tailscale to a real Pi. It waited while the VPN was
   off, then sent a GPS file and ~580 photos (~21 MB); files the Pi already had were answered "already
   stored", and a repeat found nothing pending. Also tested with the mock camera and a local receiver.

@@ -435,7 +435,7 @@ Flow (`TailscalePause.kt`):
    uploads (they need it).
 
 A resume is only ever sent when the note says this app paused Tailscale, and never while a sync
-runs. It sends `CONNECT_VPN`, waits up to 12 s for the VPN, and only then clears the note, the
+runs. It sends `CONNECT_VPN`, waits up to 30 s for the VPN, and only then clears the note, the
 notification and the watchdog; otherwise it retries a minute later. Safeguards, any one is enough:
 - the sync's own cleanup;
 - the note, checked at app start and by every upload job;
@@ -447,7 +447,10 @@ notification and the watchdog; otherwise it retries a minute later. Safeguards, 
 After an hour the app stops re-enabling Tailscale (it may have been turned off on purpose) and
 leaves the notification. Tested on one phone without the car: normal end, a crash with the app
 reopened (resumed by app start), a crash with the app closed (stayed paused until the watchdog),
-and the notification button. **Pending: a real sync in the car with Tailscale on.**
+and the notification button. Confirmed in a real sync with the camera and Tailscale on: paused
+in 0.3 s, joined and synced, then uploaded. Right after leaving the camera Wi-Fi, Tailscale took
+~18 s to come back (the phone was switching networks), so the wait is 30 s; Android also stopped the
+first upload as the network changed, and the 30 s retry finished it.
 
 ### 2.6 Later
 

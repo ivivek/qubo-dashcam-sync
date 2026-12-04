@@ -30,7 +30,7 @@ object TailscalePause {
     private const val WATCHDOG_MS = 10 * 60_000L         // past the longest possible sync (~7 min)
     private const val GIVE_UP_MS = 60 * 60_000L          // stop re-enabling it after an hour
     private const val DOWN_WAIT_MS = 8_000L
-    private const val UP_WAIT_MS = 12_000L
+    private const val UP_WAIT_MS = 30_000L                 // right after leaving the camera it took ~18 s
 
     fun installed(c: Context) = try {
         c.packageManager.getPackageInfo(PKG, 0)
@@ -78,7 +78,7 @@ object TailscalePause {
         return true
     }
 
-    /** Resume Tailscale if this app paused it. Blocking (up to ~12 s): call off the main thread. */
+    /** Resume Tailscale if this app paused it. Blocking (up to ~30 s): call off the main thread. */
     fun resumeIfOwed(c: Context, why: String) {
         val prefs = Prefs(c)
         val at = prefs.tsPausedAt

@@ -410,6 +410,45 @@ Tailscale or loopback addresses are accepted), `RECEIVER_MIN_FREE_MB` (1024), `R
 Not in the repo: the Pi's Tailscale address and name, the token and the fingerprint. They go in
 `CLAUDE.local.md` / `dashcam.conf` only.
 
+#### 2.5.7 Tailscale blocks the camera Wi-Fi: pause it during a sync
+
+**Found on the real camera:** with Tailscale covering the app (needed for uploads), every sync
+joined the camera Wi-Fi but never reached its file server (`SocketException`, "camera is still
+starting"). Tailscale's Android VPN is **not bypassable** (`VpnTransportInfo{… bypassable=false}`):
+Android then refuses a covered app's traffic on any other network, including the camera network
+the app binds its requests to. Excluding the app from Tailscale fixes syncing but breaks uploads.
+Always-on VPN with "block connections without VPN" off doesn't change this.
+
+**Fix:** the app pauses Tailscale for the sync with Tailscale's own automation broadcasts
+(`com.tailscale.ipn.DISCONNECT_VPN` / `CONNECT_VPN` to `com.tailscale.ipn/.IPNReceiver`, the ones
+Tasker and Home Assistant use; the app lists the package under `<queries>`). Measured: paused in
+~0.3 s, back in ~1–1.5 s; an always-on Tailscale stays paused until told to reconnect.
+
+Flow (`TailscalePause.kt`):
+1. Before the join, only if the app's own traffic goes through a VPN and Tailscale is installed
+   (setting "Pause Tailscale during sync", default on): save the note `ts_paused_at` (committed
+   synchronously), schedule the watchdog job, show "Tailscale paused for dashcam sync", send
+   `DISCONNECT_VPN`, wait up to 8 s for the VPN to go. If it doesn't, the log says the camera may
+   be blocked.
+2. Sync as before (the longest possible sync is ~7 min: 60 s join, 45 s server wait, 300 s limit).
+3. However the sync ends (done, cancel, error), `SyncService` resumes Tailscale, then schedules
+   uploads (they need it).
+
+A resume is only ever sent when the note says this app paused Tailscale, and never while a sync
+runs. It sends `CONNECT_VPN`, waits up to 12 s for the VPN, and only then clears the note, the
+notification and the watchdog; otherwise it retries a minute later. Safeguards, any one is enough:
+- the sync's own cleanup;
+- the note, checked at app start and by every upload job;
+- the watchdog job (persisted, ~10 min after the pause), which Android runs even after a crash;
+- the notification's **Resume Tailscale** button, which talks to Tailscale directly (works with the
+  app dead);
+- a reboot (always-on VPN starts Tailscale; the persisted watchdog then clears the note).
+
+After an hour the app stops re-enabling Tailscale (it may have been turned off on purpose) and
+leaves the notification. Tested on one phone without the car: normal end, a crash with the app
+reopened (resumed by app start), a crash with the app closed (stayed paused until the watchdog),
+and the notification button. **Pending: a real sync in the car with Tailscale on.**
+
 ### 2.6 Later
 
 - Share / Export a day's GPX (open it in a map app).

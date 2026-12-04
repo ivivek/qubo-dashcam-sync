@@ -23,6 +23,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         tools = CameraTools(this)
         setContent { AppTheme { App(tools) } }
+        // Checkpoint: a sync that crashed may have left Tailscale paused.
+        if (Prefs(this).tsPausedAt != 0L) kotlin.concurrent.thread(name = "tailscale") {
+            TailscalePause.resumeIfOwed(applicationContext, "app start")
+        }
     }
 
     override fun onPause() {

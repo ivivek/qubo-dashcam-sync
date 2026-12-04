@@ -67,6 +67,12 @@ class Prefs(c: Context) {
     var uploadText: String                  // starts with ✅ / ⏳ / ❌
         get() = p.getString("upload_text", "") ?: ""
         set(v) = p.edit().putString("upload_text", v).apply()
+    var pauseTailscale: Boolean             // pause Tailscale's VPN during a sync (it blocks the camera)
+        get() = p.getBoolean("pause_tailscale", true)
+        set(v) = p.edit().putBoolean("pause_tailscale", v).apply()
+    var tsPausedAt: Long                    // 0 = nothing owed; else this app paused Tailscale at that time
+        get() = p.getLong("ts_paused_at", 0)
+        set(v) = p.edit().putLong("ts_paused_at", v).commit().let { }   // commit: must survive a crash
     val uploadConfigured get() = uploadUrl.isNotEmpty() && uploadToken.isNotEmpty() && uploadPin.isNotEmpty()
 
     companion object {

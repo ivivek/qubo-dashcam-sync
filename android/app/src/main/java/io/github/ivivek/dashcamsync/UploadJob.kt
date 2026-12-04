@@ -84,6 +84,16 @@ class UploadJob : JobService() {
     }
 
     override fun onStartJob(params: JobParameters): Boolean {
+        if (params.jobId == TailscalePause.WATCHDOG_JOB) {      // safety net: resume Tailscale if still owed
+            thread(name = "tailscale") {
+                try {
+                    TailscalePause.resumeIfOwed(this, "watchdog")
+                } finally {
+                    jobFinished(params, false)
+                }
+            }
+            return true
+        }
         if (!busy.compareAndSet(false, true)) return false     // the running job covers it
         stop = false
         thread(name = "upload") {
@@ -111,6 +121,8 @@ class UploadJob : JobService() {
 
     /** One pass; true = retry later with backoff. */
     private fun runOnce(): Boolean {
+        if (SyncService.running) return true                    // camera sync (Tailscale may be paused)
+        TailscalePause.resumeIfOwed(this, "upload")             // checkpoint after a crash
         val prefs = Prefs(this)
         if (!prefs.uploadConfigured || prefs.uploadBlocked) return false
         val url = prefs.uploadUrl

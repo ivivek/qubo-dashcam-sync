@@ -414,6 +414,15 @@ private fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onSetup: () -> Unit
                 supportingContent = { Text("Timelapse and event photos, about 6.5 MB per driving hour") },
                 trailingContent = { Switch(photos, { photos = it; prefs.photos = it }) },
             )
+            if (TailscalePause.installed(c)) {
+                var pauseTs by remember { mutableStateOf(prefs.pauseTailscale) }
+                ListItem(
+                    headlineContent = { Text("Pause Tailscale during sync") },
+                    supportingContent = { Text("Tailscale blocks the camera Wi-Fi for apps it covers. " +
+                        "Paused only while syncing, then turned back on.") },
+                    trailingContent = { Switch(pauseTs, { pauseTs = it; prefs.pauseTailscale = it }) },
+                )
+            }
             HorizontalDivider()
             ListItem(headlineContent = { Text("Camera & sticker setup") },
                 supportingContent = { Text("Wi-Fi, pairing, NFC sticker, phone settings") },

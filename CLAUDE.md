@@ -91,6 +91,11 @@ known about the camera (ports, SD card layout, GPS format, timing).
   `TapActivity` turns uploads off. Leave the phone with mock and uploads off after testing.
   Real Pi: `bash tools/pair-phone.sh <pi> [new-token]` (the user runs it; the token is never printed).
   Upload to the real Pi over Tailscale is confirmed on one phone.
+- Tailscale's VPN isn't bypassable and blocks the camera network for apps it covers, so
+  `TailscalePause` pauses it during a sync (DESIGN.md §2.5.7). Testing it turns the user's Tailscale
+  off for up to a minute: say so first. Crash test: `adb shell am crash <pkg>` (the app reopens and
+  resumes it); `adb shell cmd jobscheduler run -f <pkg> 103` runs the watchdog. A real-car sync with
+  Tailscale on is still pending.
 - On the phone, debug builds only:
   - `adb reverse tcp:18091 tcp:18091`;
   - `adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock 127.0.0.1:18091`

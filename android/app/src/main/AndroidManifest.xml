@@ -17,6 +17,11 @@
     <uses-permission android:name="android.permission.REQUEST_COMPANION_RUN_IN_BACKGROUND" />
     <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
 
+    <!-- Tailscale's pause/resume broadcasts (Android 11+ hides other apps unless listed) -->
+    <queries>
+        <package android:name="com.tailscale.ipn" />
+    </queries>
+
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
 

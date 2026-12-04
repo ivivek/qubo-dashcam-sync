@@ -80,8 +80,16 @@ class SyncService : Service() {
             } catch (e: Exception) {
                 finish("❌ Something went wrong (${e.javaClass.simpleName}). Tap again.")
             } finally {
+                // However the sync ended (done, cancel, error): Tailscale back on if we paused it,
+                // then uploads (they need Tailscale).
+                try {
+                    TailscalePause.resumeIfOwed(this, "sync end")
+                } catch (e: Exception) {
+                    AppLog.add(this, "Tailscale resume failed (${e.javaClass.simpleName}): watchdog retries")
+                }
                 running = false
                 SyncStatus.running = false
+                UploadJob.schedule(this)              // no-op unless uploads are set up
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -127,6 +135,11 @@ class SyncService : Service() {
             override fun onLost(network: Network) { AppLog.add(this@SyncService, "camera Wi-Fi lost") }
         }
 
+        // Tailscale's VPN blocks this app's traffic on the camera Wi-Fi: pause it (resumed in onStartCommand).
+        if (TailscalePause.pauseIfNeeded(this) && cancel) {
+            joinDone()
+            return finish("⏹ Cancelled")
+        }
         val t0 = SystemClock.elapsedRealtime()
         cm.requestNetwork(request, cb, JOIN_TIMEOUT_MS)
         try {
@@ -187,7 +200,6 @@ class SyncService : Service() {
             r.error = "Lost the camera during the sync. Tap again: nothing is lost, it carries on."
         }
         finish(r.summary() + (joinS?.let { "\nJoined camera in %.0f s".format(Locale.US, it) } ?: ""))
-        UploadJob.schedule(this)                  // no-op unless uploads are set up
     }
 
     private fun joinDone() {

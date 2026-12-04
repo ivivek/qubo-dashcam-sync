@@ -60,6 +60,12 @@ photos newest first, to `receiver.py` on the Pi over Tailscale (DESIGN.md §2.5)
 - `uploaded.json` in the data folder remembers what the Pi acknowledged, so repeats send only
   what's new. A rejected token or changed certificate stops uploads until the settings are fixed.
 
+**Tailscale and the camera:** Tailscale's VPN blocks the app's traffic on the camera Wi-Fi while it
+covers the app, so a sync pauses Tailscale and turns it back on right after (Settings → "Pause
+Tailscale during sync", on by default; DESIGN.md §2.5.7). While paused, a notification has a
+**Resume Tailscale** button. If the app crashes mid-sync, Tailscale comes back when the app is
+opened, or by itself within about 10 minutes.
+
 ## Status
 
 - Confirmed on one phone with the real camera:
@@ -74,6 +80,8 @@ photos newest first, to `receiver.py` on the Pi over Tailscale (DESIGN.md §2.5)
   - a long photo backlog synced over several taps;
   - switching the ignition off mid-sync;
   - whether the phone returns to its normal network afterwards.
+- Pausing Tailscale during a sync: tested without the car (normal end, crash, notification button).
+  Not yet tested in a real sync with the camera.
 - Upload to the Pi: confirmed on one phone over Tailscale to a real Pi. It waited while the VPN was
   off, then sent a GPS file and ~580 photos (~21 MB); files the Pi already had were answered "already
   stored", and a repeat found nothing pending. Also tested with the mock camera and a local receiver.

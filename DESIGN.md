@@ -201,6 +201,8 @@ live-view path on 554 (every guess → 400).
 | `sanitize.py` | Turn an `explore-*` folder into a privacy-safe structural report |
 | `sync.py` | Mirror camera → `./footage/` (GPS/state by default, `--images`, `--video`), resumable, live progress, builds `footage/gpx/<date>.gpx` |
 | `analyze.py` | Privacy-safe summary of `./footage` (counts, formats, intervals — never coordinates/frames) |
+| `tools/gpscheck.py` | Missing GPS: camera or sync? Per day: GPS files (points, fix, span, gaps, trip km), camera-on runs from clip times, GPX vs GPS point count. Runs on a synced copy, the SD card, or the camera (`camera` mode, GET only). Counts and times only |
+| `tools/cardcheck.sh` | GPS/photo files on the SD card that are missing in a synced copy (counts per folder) |
 | `car_watch.py` | Raspberry Pi garage watcher: detects camera SSID, joins it (NetworkManager), runs `sync.py` repeatedly until the camera disappears, sends a Telegram summary (points, km, photos, storage) |
 | `dashcam.conf.example`, `dashcam-watch.service`, `install-pi.sh` | Config template, systemd unit, installer for the watcher |
 

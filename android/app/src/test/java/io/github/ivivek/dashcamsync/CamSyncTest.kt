@@ -39,6 +39,9 @@ class CamSyncTest {
         assertEquals(null, r1.error)
         assertEquals(5, r1.gpsFiles)
         assertTrue(r1.gpsPoints >= 5 * 150)
+        // mock: yesterday's 3 back-to-back files are one drive, today's 2 another; 2.384 km per file
+        assertEquals(2, r1.trips)
+        assertTrue(r1.km in 11.9..13.0)
         assertTrue(r1.photos > 200)
         assertEquals(0, r1.photosLeft)
         assertTrue(r1.gpxDays.isNotEmpty())
@@ -50,6 +53,8 @@ class CamSyncTest {
         Thread.sleep(2_500)
         val r2 = sync(dest, 60_000)
         assertTrue(r2.gpsFiles <= 1)
+        assertTrue(r2.trips <= 1)                       // only today's drive grew
+        assertTrue(r2.km < 1.0)                         // only the new part of the growing file
         assertEquals(0, r2.photos)
         val state = File(dest, ".sync_state.json").readText()
         assertTrue(state.contains("\"done_dirs\": [\""))

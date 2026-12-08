@@ -240,7 +240,9 @@ the parked car (better than about −75 dBm; see README). Otherwise use the Andr
      once each per sync. Notification stream, so silent mode mutes it. Setting "Connect / disconnect
      sounds", default on.
 5. Result notification: "OK to switch off" ✅, partly synced ⚠️ (time limit), cancelled ⏹ or
-   failed ❌, with a plain-words reason.
+   failed ❌, with a plain-words reason. It counts the drives that got new GPS points and the new
+   distance: km from the growth of each file's `pDS`, drives split where points stop for > 5 min
+   (§1.9), looking at the touched days and the day before.
 
 ### 2.2 One-time setup (in-app wizard)
 

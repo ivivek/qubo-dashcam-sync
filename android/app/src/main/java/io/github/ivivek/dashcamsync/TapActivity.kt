@@ -8,6 +8,7 @@ import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
@@ -21,7 +22,8 @@ import android.widget.Toast
  * Starts a sync: opened by the NFC tag or the app's Sync now button. A small "Connecting to
  * dashcam…" dialog with Cancel stays open until the Wi-Fi join finishes, because Android only
  * handles an app's Wi-Fi request while the app is in the foreground. (Visible on purpose: an
- * invisible activity would block taps on the screen below for the 5–15 s of the join.)
+ * invisible activity would block taps on the screen below for the 7–25 s of the join.) It counts
+ * down to the join's 40 s limit.
  *
  * Wi-Fi off: apps can't switch it on (Android 10+), so it opens the Wi-Fi settings page and syncs
  * once the user comes back with Wi-Fi on. (Not the Wi-Fi quick panel: on some phones it renders
@@ -39,6 +41,8 @@ class TapActivity : Activity() {
     private var source = "nfc"
     private var askedWifi = false              // the Wi-Fi settings page was opened
     private var pausedForPanel = false         // ...and is (or was) on top of us
+    private var countdown: TextView? = null
+    private var bar: ProgressBar? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,6 +116,22 @@ class TapActivity : Activity() {
         SyncService.onJoinDone = { main.post { finish() } }
         SyncService.start(this, source)
         main.postDelayed({ finish() }, 75_000)     // safety net
+        tick()
+    }
+
+    /** Countdown to the join's give-up time, once the service has started the join. */
+    private fun tick() {
+        val deadline = SyncService.joinDeadline
+        if (deadline > 0) {
+            val left = ((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0) + 999) / 1000
+            countdown?.text = "Giving up in $left s"
+            bar?.apply {
+                isIndeterminate = false
+                max = SyncService.JOIN_TIMEOUT_MS / 1000
+                progress = left.toInt()
+            }
+        }
+        main.postDelayed(::tick, 250)
     }
 
     /** Platform views only (the sync path stays library-free). */
@@ -126,11 +146,16 @@ class TapActivity : Activity() {
             text = "Connecting to dashcam…"
             textSize = 20f
         })
-        col.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
+        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true                 // until the join starts (Tailscale pause first)
             setPadding(0, pad / 2, 0, pad / 3)
+        }
+        col.addView(bar)
+        countdown = TextView(this).apply { textSize = 16f }
+        col.addView(countdown)
+        col.addView(TextView(this).apply {
+            text = "Usually 7–25 s. Keep the ignition on. Nothing is lost if it gives up: the next sync catches up."
         })
-        col.addView(TextView(this).apply { text = "Usually 5–15 s. Keep the ignition on." })
         col.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
             text = "Cancel"
             setOnClickListener { cancelSync() }

@@ -41,12 +41,14 @@ class SyncService : Service() {
         private const val ID_PROGRESS = 1
         private const val ID_RESULT = 2
         private const val ACTION_CANCEL = "cancel"
-        private const val JOIN_TIMEOUT_MS = 60_000
+        const val JOIN_TIMEOUT_MS = 40_000   // best effort: joins take 7–25 s; else the next sync catches up
         private const val SERVER_WAIT_MS = 45_000L   // the file server starts after the camera's Wi-Fi
         @Volatile var running = false
         @Volatile private var cancel = false
         /** Called (on the sync thread) once the join finished either way; TapActivity closes on it. */
         @Volatile var onJoinDone: (() -> Unit)? = null
+        /** When the join gives up (elapsedRealtime ms), for TapActivity's countdown; 0 = not joining yet. */
+        @Volatile var joinDeadline = 0L
 
         fun start(c: Context, source: String) {
             c.startForegroundService(Intent(c, SyncService::class.java).putExtra("source", source))
@@ -76,6 +78,7 @@ class SyncService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (running) return START_NOT_STICKY
         running = true
+        joinDeadline = 0L
         cancel = false
         SyncStatus.running = true
         val source = intent?.getStringExtra("source") ?: "?"
@@ -108,6 +111,7 @@ class SyncService : Service() {
             AppLog.add(this, "sync start ($source), mock camera")
             progress("Joining camera", 0, 0)                       // pretend join: TapActivity stays 5 s
             val t0 = SystemClock.elapsedRealtime()
+            joinDeadline = t0 + JOIN_TIMEOUT_MS
             while (!cancel && SystemClock.elapsedRealtime() - t0 < 5_000) Thread.sleep(200)
             joinDone()
             if (cancel) return finish("⏹ Cancelled")
@@ -154,6 +158,7 @@ class SyncService : Service() {
             return finish("⏹ Cancelled")
         }
         val t0 = SystemClock.elapsedRealtime()
+        joinDeadline = t0 + JOIN_TIMEOUT_MS
         cm.requestNetwork(request, cb, JOIN_TIMEOUT_MS)
         try {
             var r: Any? = null
@@ -164,7 +169,8 @@ class SyncService : Service() {
             if (cancel) return finish("⏹ Cancelled")
             if (r !is Network) {
                 AppLog.add(this, "join failed (${r ?: "timed out"})")
-                return finish("❌ Camera not found. Is the ignition on? (Or the \"Connect\" prompt was declined.)")
+                return finish("❌ Camera not found in 40 s. Nothing is lost: the next sync catches up, or tap again.\n" +
+                    "Is the ignition on? (Or the \"Connect\" prompt was declined.)")
             }
             val joinS = (SystemClock.elapsedRealtime() - t0) / 1000.0
             AppLog.add(this, "joined camera Wi-Fi in %.1f s".format(Locale.US, joinS))
@@ -260,6 +266,7 @@ class SyncService : Service() {
     }
 
     private fun joinDone() {
+        joinDeadline = 0L
         onJoinDone?.invoke()
         onJoinDone = null
     }

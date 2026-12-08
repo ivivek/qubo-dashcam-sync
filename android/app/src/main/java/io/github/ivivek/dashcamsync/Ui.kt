@@ -174,7 +174,7 @@ private fun RunningCard() {
             if (total > 0) LinearProgressIndicator(progress = { SyncStatus.done / total.toFloat() }, Modifier.fillMaxWidth())
             else LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(if (total > 0) "Keep the ignition on until it's done."
-                 else "Connecting to the camera, usually 5–15 s. Keep the ignition on.",
+                 else "Connecting to the camera, usually 7–25 s. Keep the ignition on.",
                 style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = { SyncService.cancel(c) }) { Text("Cancel") }
         }

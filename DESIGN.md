@@ -437,7 +437,7 @@ Flow (`TailscalePause.kt`):
    synchronously), schedule the watchdog job, show "Tailscale paused for dashcam sync", send
    `DISCONNECT_VPN`, wait up to 8 s for the VPN to go. If it doesn't, the log says the camera may
    be blocked.
-2. Sync as before (the longest possible sync is ~7 min: 60 s join, 45 s server wait, 300 s limit).
+2. Sync as before (the longest possible sync is ~6.5 min: 40 s join, 45 s server wait, 300 s limit).
 3. However the sync ends (done, cancel, error), `SyncService` resumes Tailscale, then schedules
    uploads (they need it).
 

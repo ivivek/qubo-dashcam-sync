@@ -5,19 +5,25 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.MacAddress
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkInfo
 import android.net.NetworkRequest
+import android.net.wifi.SupplicantState
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
+import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import java.io.File
@@ -61,6 +67,9 @@ class SyncService : Service() {
 
     @Volatile private var engine: CamSync? = null
     private val connected = AtomicBoolean(false)   // on the camera Wi-Fi: the disconnect sound is owed
+    private val steps = mutableListOf<String>()      // "join 7.1 s", ...: one timing line per sync
+    private var stepT = 0L
+    private var startT = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -79,6 +88,9 @@ class SyncService : Service() {
         if (running) return START_NOT_STICKY
         running = true
         joinDeadline = 0L
+        steps.clear()
+        startT = SystemClock.elapsedRealtime()
+        stepT = startT
         cancel = false
         SyncStatus.running = true
         val source = intent?.getStringExtra("source") ?: "?"
@@ -110,9 +122,11 @@ class SyncService : Service() {
         if (BuildConfig.DEBUG && prefs.mockHost.isNotBlank()) {    // test build: mock camera, no Wi-Fi join
             AppLog.add(this, "sync start ($source), mock camera")
             progress("Joining camera", 0, 0)                       // pretend join: TapActivity stays 5 s
+            step("setup")
             val t0 = SystemClock.elapsedRealtime()
             joinDeadline = t0 + JOIN_TIMEOUT_MS
             while (!cancel && SystemClock.elapsedRealtime() - t0 < 5_000) Thread.sleep(200)
+            step("join (pretend)")
             joinDone()
             if (cancel) return finish("⏹ Cancelled")
             connected(true)
@@ -143,8 +157,15 @@ class SyncService : Service() {
             .setNetworkSpecifier(spec)
             .build()
         val result = LinkedBlockingQueue<Any>()
+        val timeline = JoinTimeline()
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { result.offer(network) }
+            override fun onAvailable(network: Network) {
+                timeline.mark("available")
+                result.offer(network)
+            }
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
+                if (lp.linkAddresses.isNotEmpty()) timeline.mark("ip")
+            }
             override fun onUnavailable() { result.offer("not found or declined") }
             override fun onLost(network: Network) {
                 AppLog.add(this@SyncService, "camera Wi-Fi lost")
@@ -157,14 +178,22 @@ class SyncService : Service() {
             joinDone()
             return finish("⏹ Cancelled")
         }
+        step("setup")
         val t0 = SystemClock.elapsedRealtime()
         joinDeadline = t0 + JOIN_TIMEOUT_MS
+        timeline.start(t0)
         cm.requestNetwork(request, cb, JOIN_TIMEOUT_MS)
         try {
             var r: Any? = null
-            while (r == null && !cancel && SystemClock.elapsedRealtime() - t0 < JOIN_TIMEOUT_MS + 5_000L) {
-                r = result.poll(500, TimeUnit.MILLISECONDS)
+            try {
+                while (r == null && !cancel && SystemClock.elapsedRealtime() - t0 < JOIN_TIMEOUT_MS + 5_000L) {
+                    r = result.poll(500, TimeUnit.MILLISECONDS)
+                }
+            } finally {
+                timeline.stop()
+                AppLog.add(this, "join steps: ${timeline.text()}")
             }
+            step("join")
             joinDone()
             if (cancel) return finish("⏹ Cancelled")
             if (r !is Network) {
@@ -200,6 +229,7 @@ class SyncService : Service() {
                 Thread.sleep(2_000)
             }
         }
+        step("camera answer")
         if (cancel) return finish("⏹ Cancelled")
         if (lastErr != null) {
             AppLog.add(this, "file server: $lastErr")
@@ -216,6 +246,7 @@ class SyncService : Service() {
         engine = cs
         val r = cs.run(prefs.timeLimitS * 1000L, prefs.photos)
         engine = null
+        step("sync")
         if (r.error != null) {
             AppLog.add(this, "sync error: ${r.error}")
             r.error = "Lost the camera during the sync. Tap again: nothing is lost, it carries on."
@@ -271,7 +302,66 @@ class SyncService : Service() {
         onJoinDone = null
     }
 
+    /** Ends a timed step: [name] took from the previous step's end until now. */
+    private fun step(name: String) {
+        val now = SystemClock.elapsedRealtime()
+        steps += "$name %.1f s".format(Locale.US, (now - stepT) / 1000.0)
+        stepT = now
+    }
+
+    /**
+     * What Android reports during the join, as "+seconds" since the request: Wi-Fi scans finishing,
+     * connection states (scanning, associating, handshake, IP), the IP address and the network being
+     * ready. States only: no network names or addresses. Some phones send fewer of these broadcasts.
+     */
+    private inner class JoinTimeline {
+        private val events = mutableListOf<String>()
+        private var t0 = 0L
+        private var scans = 0
+        private val rx = object : BroadcastReceiver() {
+            @Suppress("DEPRECATION")
+            override fun onReceive(c: Context, i: Intent) = when (i.action) {
+                WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> { scans++; mark("scan") }
+                WifiManager.NETWORK_STATE_CHANGED_ACTION ->
+                    i.getParcelableExtra<NetworkInfo>(WifiManager.EXTRA_NETWORK_INFO)
+                        ?.detailedState?.let { mark("wifi " + it.name.lowercase()) } ?: Unit
+                WifiManager.SUPPLICANT_STATE_CHANGED_ACTION ->
+                    i.getParcelableExtra<SupplicantState>(WifiManager.EXTRA_NEW_STATE)
+                        ?.let { mark("supplicant " + it.name.lowercase()) } ?: Unit
+                else -> Unit
+            }
+        }
+
+        fun start(t: Long) {
+            t0 = t
+            @Suppress("DEPRECATION")
+            val f = IntentFilter().apply {
+                addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+                addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+                addAction(WifiManager.SUPPLICANT_STATE_CHANGED_ACTION)
+            }
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(rx, f, RECEIVER_NOT_EXPORTED)
+            else registerReceiver(rx, f)
+        }
+
+        fun stop() = try { unregisterReceiver(rx) } catch (e: IllegalArgumentException) { }
+
+        @Synchronized
+        fun mark(what: String) {
+            if (events.lastOrNull()?.startsWith("$what +") == true) return      // same state again
+            events += "$what +%.1f".format(Locale.US, (SystemClock.elapsedRealtime() - t0) / 1000.0)
+        }
+
+        @Synchronized
+        fun text() = (if (events.isEmpty()) "no events" else events.joinToString(", ")) + " ($scans scans)"
+    }
+
     private fun finish(msg: String) {
+        if (steps.isNotEmpty()) {
+            val total = (SystemClock.elapsedRealtime() - startT) / 1000.0
+            AppLog.add(this, "timing: ${steps.joinToString(", ")} (total %.1f s)".format(Locale.US, total))
+            steps.clear()
+        }
         AppLog.add(this, msg.replace("\n", " · "))
         Prefs(this).apply {
             lastAt = System.currentTimeMillis()

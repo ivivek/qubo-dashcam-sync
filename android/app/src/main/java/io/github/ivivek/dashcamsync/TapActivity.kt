@@ -23,7 +23,7 @@ import android.widget.Toast
  * dashcam…" dialog with Cancel stays open until the Wi-Fi join finishes, because Android only
  * handles an app's Wi-Fi request while the app is in the foreground. (Visible on purpose: an
  * invisible activity would block taps on the screen below for the 7–25 s of the join.) It counts
- * down to the join's 40 s limit.
+ * down to the join's 30 s limit.
  *
  * Wi-Fi off: apps can't switch it on (Android 10+), so it opens the Wi-Fi settings page and syncs
  * once the user comes back with Wi-Fi on. (Not the Wi-Fi quick panel: on some phones it renders

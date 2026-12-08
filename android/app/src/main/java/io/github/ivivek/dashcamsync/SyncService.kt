@@ -41,7 +41,7 @@ class SyncService : Service() {
         private const val ID_PROGRESS = 1
         private const val ID_RESULT = 2
         private const val ACTION_CANCEL = "cancel"
-        const val JOIN_TIMEOUT_MS = 40_000   // best effort: joins take 7–25 s; else the next sync catches up
+        const val JOIN_TIMEOUT_MS = 30_000   // best effort: joins take 7–25 s; else the next sync catches up
         private const val SERVER_WAIT_MS = 45_000L   // the file server starts after the camera's Wi-Fi
         @Volatile var running = false
         @Volatile private var cancel = false
@@ -169,7 +169,7 @@ class SyncService : Service() {
             if (cancel) return finish("⏹ Cancelled")
             if (r !is Network) {
                 AppLog.add(this, "join failed (${r ?: "timed out"})")
-                return finish("❌ Camera not found in 40 s. Nothing is lost: the next sync catches up, or tap again.\n" +
+                return finish("❌ Camera not found in ${JOIN_TIMEOUT_MS / 1000} s. Nothing is lost: the next sync catches up, or tap again.\n" +
                     "Is the ignition on? (Or the \"Connect\" prompt was declined.)")
             }
             val joinS = (SystemClock.elapsedRealtime() - t0) / 1000.0

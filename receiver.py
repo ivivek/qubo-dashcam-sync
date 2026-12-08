@@ -33,6 +33,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import trips
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONF_PATH = os.environ.get("RECEIVER_CONF") or os.path.join(HERE, "dashcam.conf")
 sys.stdout.reconfigure(line_buffering=True)
@@ -133,7 +135,7 @@ def setup(new_token=False):
 class Batch:
     """Counts of one upload burst; reported once no upload arrived for QUIET s."""
 
-    KEYS = ("gps_new", "gps_grown", "points", "photos", "same", "conflict", "rejected")
+    KEYS = ("gps_new", "gps_grown", "points", "km", "photos", "same", "conflict", "rejected")
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -141,12 +143,15 @@ class Batch:
 
     def reset(self):
         self.n = dict.fromkeys(self.KEYS, 0)
+        self.n["gps_paths"] = set()          # GPS files stored or grown: for the trip count
         self.last = 0.0
 
-    def add(self, **kw):
+    def add(self, gps_path=None, **kw):
         with self.lock:
             for k, v in kw.items():
                 self.n[k] += v
+            if gps_path:
+                self.n["gps_paths"].add(gps_path)
             self.last = time.time()
 
     def take_if_quiet(self):
@@ -176,15 +181,27 @@ def rebuild_gpx():
 def finish(n):
     gps = n["gps_new"] + n["gps_grown"]
     gpx = rebuild_gpx() if gps else "gpx unchanged"
-    log(f"batch: gps {n['gps_new']} new, {n['gps_grown']} grown, +{n['points']} pts; "
+    try:
+        n_trips = trips.count(n["gps_paths"])
+    except Exception as e:
+        n_trips = 0
+        log(f"trips failed: {type(e).__name__}")
+    log(f"batch: gps {n['gps_new']} new, {n['gps_grown']} grown, +{n['points']} pts, "
+        f"{n_trips} trips {n['km']:.1f} km; "
         f"photos {n['photos']}; same {n['same']}; conflict {n['conflict']}; "
         f"rejected {n['rejected']}; {gpx}")
-    parts = []
+    # Same layout as car_watch.py's "Dashcam sync done" message.
+    lines = []
     if gps:
-        grown = f", {n['gps_grown']} grown" if n["gps_grown"] else ""
-        parts.append(f"GPS +{n['gps_new']} files{grown} (+{n['points']} pts)")
+        files = []
+        if n["gps_new"]:
+            files.append(f"+{n['gps_new']} file{'' if n['gps_new'] == 1 else 's'}")
+        if n["gps_grown"]:
+            files.append(f"{n['gps_grown']} grown")
+        files = ", ".join(files)
+        lines.append(f"📍 GPS: {trips.text(n_trips, n['km'])} ({files})" if n_trips else f"📍 GPS: {files}")
     if n["photos"]:
-        parts.append(f"{n['photos']} photos")
+        lines.append(f"🖼 Photos: +{n['photos']}")
     warn = []
     if n["conflict"]:
         warn.append(f"{n['conflict']} conflicting files kept as is")
@@ -192,11 +209,9 @@ def finish(n):
         warn.append(f"{n['rejected']} rejected requests")
     if "FAILED" in gpx:
         warn.append("GPX rebuild failed")
-    if parts or warn:
-        text = f"📱 Phone upload {time.strftime('%H:%M')}: " + (", ".join(parts) or "nothing new")
-        if warn:
-            text += "\n⚠️ " + "; ".join(warn)
-        queue_message(text)
+    if lines or warn:
+        lines += [f"⚠️ {w}" for w in warn]
+        queue_message(f"🚗 Dashcam sync done via phone ({time.strftime('%H:%M')})\n" + "\n".join(lines))
 
 
 def batch_loop():
@@ -307,7 +322,8 @@ def store(kind, path, body):
         if old is not None:
             if kind == "gps" and body.startswith(old):
                 write_atomic(path, body)
-                BATCH.add(gps_grown=1, points=len(POINT.findall(body)) - len(POINT.findall(old)))
+                BATCH.add(gps_path=path, gps_grown=1, points=len(POINT.findall(body)) - len(POINT.findall(old)),
+                          km=max(0.0, trips.km(body) - trips.km(old)))
                 return 201, "grown"
             if kind == "gps" and old.startswith(body):
                 BATCH.add(same=1)              # the Pi already has more of this open file
@@ -316,7 +332,7 @@ def store(kind, path, body):
             return 409, "different file already stored"
         write_atomic(path, body)
         if kind == "gps":
-            BATCH.add(gps_new=1, points=len(POINT.findall(body)))
+            BATCH.add(gps_path=path, gps_new=1, points=len(POINT.findall(body)), km=trips.km(body))
         else:
             BATCH.add(photos=1)
         return 201, "stored"

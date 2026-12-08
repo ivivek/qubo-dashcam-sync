@@ -153,6 +153,7 @@ class UploadJob : JobService() {
         return when (r.status) {
             Uploader.Status.Done -> {
                 val parts = mutableListOf<String>()
+                Trips.text(r.trips, r.km)?.let { parts += it }
                 if (r.gpsFiles > 0) parts += "GPS +${r.gpsFiles} file${s(r.gpsFiles)}"
                 if (r.photos > 0) parts += "${r.photos} photo${s(r.photos)}"
                 if (r.skipped > 0) parts += "${r.skipped} kept as is on the Pi"

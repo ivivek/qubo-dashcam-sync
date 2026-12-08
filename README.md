@@ -72,6 +72,7 @@ Rough data per driving hour: GPS ~200 kB, photos ~6.5 MB, video ~260 MB. The cam
 | `sync.py` | Downloader: `python3 sync.py [IP[:port]] [--images] [--video] [--state] [--gpx-only]` |
 | `install-pi.sh` | Installs the systemd service on the Pi (`receiver` installs the upload receiver) |
 | `receiver.py` | Pi upload receiver for the phone app, over Tailscale (`dashcam-receiver.service`) |
+| `trips.py` | Trip and km counts for summaries (same rules as the app's `Trips.kt`) |
 | `pull-from-pi.sh` | Copies new data from the Pi to another machine (rsync; cron-friendly): `bash pull-from-pi.sh user@pi-host` |
 | `dashcam.conf.example` | Config template (copied to `dashcam.conf`, which git ignores) |
 | `dashcam-watch.service` | systemd unit template |

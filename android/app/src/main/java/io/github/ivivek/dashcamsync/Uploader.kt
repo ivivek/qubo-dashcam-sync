@@ -68,6 +68,8 @@ class Uploader(
     class Result {
         var gpsFiles = 0
         var photos = 0
+        var trips = 0                                    // drives the Pi got new GPS points of
+        var km = 0.0                                     // new distance for the Pi
         var skipped = 0                                  // the Pi kept a different version (409)
         var bytes = 0L
         var left = 0                                     // still pending (stopped early, or photos held back)
@@ -97,6 +99,7 @@ class Uploader(
     private val stateFile = File(src, STATE)
     private val acked = mutableMapOf<String, Long>()     // relpath -> size the Pi has
     private val skipped = mutableSetOf<String>()
+    private val newGps = mutableSetOf<File>()            // GPS files the Pi stored or grew this run
     @Volatile private var current: HttpsURLConnection? = null
 
     private fun conn(path: String, method: String): HttpsURLConnection {
@@ -181,9 +184,14 @@ class Uploader(
             }
         } finally {
             saveState()
+            try {
+                r.trips = Trips.count(newGps)
+            } catch (e: Exception) {
+                log("upload: trips failed (${e.javaClass.simpleName})")
+            }
         }
         r.left = todo.size - done + r.photosHeld
-        log("upload: gps ${r.gpsFiles}, photos ${r.photos}, skipped ${r.skipped}, left ${r.left}" +
+        log("upload: gps ${r.gpsFiles}, ${r.trips} trips ${"%.1f".format(Locale.US, r.km)} km, photos ${r.photos}, skipped ${r.skipped}, left ${r.left}" +
             (if (r.photosHeld > 0) " (${r.photosHeld} photos wait for Wi-Fi)" else "") +
             ", ${r.bytes} B, ${r.status}" + (r.error?.let { " ($it)" } ?: ""))
         return r
@@ -210,10 +218,15 @@ class Uploader(
                 c.outputStream.use { it.write(body) }
                 when (val code = c.responseCode) {
                     200, 201 -> {
+                        val had = acked[rel]?.takeIf { it <= body.size }?.toInt() ?: 0   // GPS files only grow
                         acked[rel] = body.size.toLong()
                         skipped -= rel
                         if (code == 201) {
-                            if (isGps) r.gpsFiles++ else r.photos++
+                            if (isGps) {
+                                r.gpsFiles++
+                                r.km += maxOf(0.0, Trips.km(String(body)) - Trips.km(String(body, 0, had)))
+                                newGps += f
+                            } else r.photos++
                             r.bytes += body.size
                         }
                     }

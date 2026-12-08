@@ -356,7 +356,9 @@ The GPX isn't uploaded; the Pi builds it.
 
 **After uploads (on the Pi):** once no upload has arrived for 30 s, the receiver:
 - rebuilds the GPX files (`sync.py --gpx-only`, all days for now: it only reads small text files);
-- sends one Telegram line, e.g. `📱 Phone upload 10:00: GPS +3 files (+420 pts), 85 photos`, using
+- sends one Telegram message in the layout of the watcher's, e.g. `🚗 Dashcam sync done via phone (10:00)` /
+  `📍 GPS: 2 trips, 34.5 km (+3 files, 1 grown)` / `🖼 Photos: +85`
+  (trips and km counted as in §2.1 by `trips.py`), using
   the same bot settings. Its own queue (`receiver/pending_telegram.json`, since it runs as `pi` and
   the watcher's `state/` belongs to root) is retried while offline.
 

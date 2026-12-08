@@ -32,7 +32,6 @@ class CamSync(
         private val GPS_NAME = Regex("""G_(\d+)\.gps$""", RegexOption.IGNORE_CASE)
         private val PHOTO = Regex("""\.jpe?g$""", RegexOption.IGNORE_CASE)
         private val GPS_FIELD = Regex("""^(T|LT|LG|Alt)-?([NSEW]?)(-?[\d.]+)$""")
-        private val TRIP_GAP_MS = 5 * 60_000L           // camera: ignition off > 5 min = new trip (DESIGN §1.9)
 
         fun dayMs(name: String): Long? = try {
             SimpleDateFormat("dd-MMM-yyyy", Locale.US).apply { isLenient = false }.parse(name)?.time
@@ -60,7 +59,7 @@ class CamSync(
 
         fun summary(): String {
             val parts = mutableListOf<String>()
-            if (trips > 0) parts += "$trips trip${if (trips == 1) "" else "s"}, %.1f km".format(Locale.US, km)
+            Trips.text(trips, km)?.let { parts += it }
             if (photos > 0) parts += "$photos photo${if (photos == 1) "" else "s"}"
             if (bytes > 0) parts += if (bytes >= 1e6) "%.1f MB".format(Locale.US, bytes / 1e6)
                                     else "${bytes / 1000} kB"
@@ -120,7 +119,7 @@ class CamSync(
                 log("gpx failed: ${e.javaClass.simpleName}")
             }
             try {
-                r.trips = countTrips()
+                r.trips = Trips.count(newGps)
             } catch (e: Exception) {
                 log("trips failed: ${e.javaClass.simpleName}")
             }
@@ -174,13 +173,13 @@ class CamSync(
                     return
                 }
                 oldPts = points(local)                     // grew (or changed): fetch it whole again
-                oldKm = fileKm(local)
+                oldKm = Trips.km(local)
             }
             r.bytes += download(remote, local)
             r.gpsFiles++
             val pts = points(local) - oldPts
             r.gpsPoints += pts
-            r.km += maxOf(0.0, fileKm(local) - oldKm)
+            r.km += maxOf(0.0, Trips.km(local) - oldKm)
             if (pts > 0) newGps += local
             r.gpxDays += name(remote.substringBeforeLast("/GPS/"))
             if (older) closed += remote
@@ -192,56 +191,6 @@ class CamSync(
     }
 
     private fun points(f: File) = f.useLines { lines -> lines.count { it.startsWith("T-") } }
-
-    /** Distance driven within one file: pDS (km) restarts at 0 in every file (DESIGN §1.7). */
-    private fun fileKm(f: File) = f.useLines { lines ->
-        lines.mapNotNull { line ->
-            line.split('\t').firstOrNull { it.startsWith("pDS-") }?.removePrefix("pDS-")?.toDoubleOrNull()
-        }.maxOrNull() ?: 0.0
-    }
-
-    /** First and last point time (ms) of a GPS file, or null without points. */
-    private fun span(f: File): Pair<Long, Long>? {
-        var first: Long? = null
-        var last = 0L
-        f.forEachLine { line ->
-            if (!line.startsWith("T-")) return@forEachLine
-            val t = line.substring(2).substringBefore('\t').toLongOrNull() ?: return@forEachLine
-            if (first == null) first = t
-            last = maxOf(last, t)
-        }
-        return first?.let { it to last }
-    }
-
-    /**
-     * Drives that got new points: the local GPS files of the touched days (and the day before, for a
-     * drive past midnight) split where points stop for more than 5 min, counting the parts with new data.
-     */
-    private fun countTrips(): Int {
-        if (newGps.isEmpty()) return 0
-        val fmt = SimpleDateFormat("dd-MMM-yyyy", Locale.US)
-        val dirs = newGps.mapNotNull { it.parentFile }.toMutableSet()
-        for (d in dirs.toList()) {
-            val day = d.parentFile ?: continue
-            val ms = dayMs(day.name) ?: continue
-            dirs += File(File(day.parentFile, fmt.format(ms - 86_400_000L)), "GPS")
-        }
-        val files = dirs.flatMap { it.listFiles().orEmpty().filter { f -> GPS_NAME.containsMatchIn(f.name) } }
-            .mapNotNull { f -> span(f)?.let { f to it } }
-            .sortedBy { it.second.first }
-        var trips = 0
-        var lastEnd = Long.MIN_VALUE / 2
-        var counted = false
-        for ((f, sp) in files) {
-            if (sp.first - lastEnd > TRIP_GAP_MS) counted = false   // a new drive starts here
-            if (!counted && f in newGps) {
-                trips++
-                counted = true
-            }
-            lastEnd = maxOf(lastEnd, sp.second)
-        }
-        return trips
-    }
 
     // ------------------------------------------------------------------ photos
 

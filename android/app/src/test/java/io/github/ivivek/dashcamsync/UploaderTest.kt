@@ -31,7 +31,8 @@ class UploaderTest {
     private val day = "01-Jan-2026"
 
     private fun gps(n: Int, t0: Long = 1767261600) = (0 until n).joinToString("") { k ->
-        "T-${(t0 + 2 * k) * 1000}\tLT-N%.6f\tLG-E%.6f\tS-30\tAlt-10\n".format(java.util.Locale.US, 1 + k * 1e-4, 1 + k * 1e-4)
+        "T-${(t0 + 2 * k) * 1000}\tLT-N%.6f\tLG-E%.6f\tS-30\tpDS-%.3f\tAlt-10\n"
+            .format(java.util.Locale.US, 1 + k * 1e-4, 1 + k * 1e-4, k * 0.016)
     }
 
     private fun footage(): File {
@@ -109,6 +110,8 @@ class UploaderTest {
         val r1 = uploader(dest).run(photos = false)
         assertEquals(Uploader.Status.Done, r1.status)
         assertEquals(2, r1.gpsFiles)
+        assertEquals(1, r1.trips)                     // 100 s apart: one drive
+        assertEquals(1.584 + 0.784, r1.km, 0.001)
         assertEquals(0, r1.photos)
         assertEquals(6, r1.photosHeld)
         assertEquals(6, r1.left)
@@ -128,6 +131,8 @@ class UploaderTest {
         File(dest, "$dev/Recordings/$day/GPS/G_1767261900000.gps").writeText(gps(60, 1767261900))
         val r4 = uploader(dest).run(photos = true)
         assertEquals(1, r4.gpsFiles)
+        assertEquals(1, r4.trips)
+        assertEquals(0.944 - 0.784, r4.km, 0.001)     // only the new part
         assertEquals(0, r4.photos)
 
         // 5. lost state: everything again, the Pi answers "already stored", nothing counted twice

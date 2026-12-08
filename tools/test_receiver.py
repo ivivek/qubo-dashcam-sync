@@ -40,7 +40,7 @@ EV2_REL = f"{DEV}/Images/{DAY}/EVENT_01012026100500.jpeg"
 def gps(n, t0=1767261600):
     """n fake points (made-up coordinates near 1N 1E, like tools/mockcam.py)."""
     return "".join(f"T-{(t0 + 2 * k) * 1000}\tLT-N{1 + k * 1e-4:.6f}\tLG-E{1 + k * 1e-4:.6f}"
-                   f"\tS-30\tAlt-10\n" for k in range(n)).encode()
+                   f"\tS-30\tpDS-{k * 0.016:.3f}\tAlt-10\n" for k in range(n)).encode()
 
 
 JPEG = b"\xff\xd8TEST" + b"\0" * 5000 + b"\xff\xd9"
@@ -236,6 +236,7 @@ try:
           "gps 1 new, 3 grown" in line and "photos 2;" in line and "conflict 2;" in line
           and "gpx rebuilt" in line)
     check("batch counts complete GPS lines only (+152 pts)", "+152 pts" in line)
+    check("batch counts 1 trip, 2.4 km (one file grown to 152 points)", "1 trips 2.4 km" in line)
     check("batch counts rejected requests", re.search(r"rejected (\d+)", line)
           and int(re.search(r"rejected (\d+)", line).group(1)) == 3 + len(bad) + 2)        # 3 bad tokens, bad paths, 2 hash failures
     check("GPX built for the uploaded day",

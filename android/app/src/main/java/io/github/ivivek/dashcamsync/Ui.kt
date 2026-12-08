@@ -414,6 +414,13 @@ private fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onSetup: () -> Unit
                 supportingContent = { Text("Timelapse and event photos, about 6.5 MB per driving hour") },
                 trailingContent = { Switch(photos, { photos = it; prefs.photos = it }) },
             )
+            var sounds by remember { mutableStateOf(prefs.sounds) }
+            ListItem(
+                headlineContent = { Text("Connect / disconnect sounds") },
+                supportingContent = { Text("Two rising beeps on joining the camera, two falling beeps on leaving it. " +
+                    "Uses the notification volume.") },
+                trailingContent = { Switch(sounds, { sounds = it; prefs.sounds = it }) },
+            )
             if (TailscalePause.installed(c)) {
                 var pauseTs by remember { mutableStateOf(prefs.pauseTailscale) }
                 ListItem(

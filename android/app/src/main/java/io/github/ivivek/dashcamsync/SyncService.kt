@@ -8,6 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.net.ConnectivityManager
 import android.net.MacAddress
 import android.net.Network
@@ -23,6 +26,7 @@ import java.net.URL
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
@@ -54,6 +58,7 @@ class SyncService : Service() {
     }
 
     @Volatile private var engine: CamSync? = null
+    private val connected = AtomicBoolean(false)   // on the camera Wi-Fi: the disconnect sound is owed
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -106,7 +111,12 @@ class SyncService : Service() {
             while (!cancel && SystemClock.elapsedRealtime() - t0 < 5_000) Thread.sleep(200)
             joinDone()
             if (cancel) return finish("⏹ Cancelled")
-            return sync(prefs, "http://${prefs.mockHost.trim()}", { it.openConnection() as HttpURLConnection }, null)
+            connected(true)
+            try {
+                return sync(prefs, "http://${prefs.mockHost.trim()}", { it.openConnection() as HttpURLConnection }, null)
+            } finally {
+                connected(false)
+            }
         }
         if (prefs.ssid.isEmpty()) {
             joinDone()
@@ -132,7 +142,10 @@ class SyncService : Service() {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) { result.offer(network) }
             override fun onUnavailable() { result.offer("not found or declined") }
-            override fun onLost(network: Network) { AppLog.add(this@SyncService, "camera Wi-Fi lost") }
+            override fun onLost(network: Network) {
+                AppLog.add(this@SyncService, "camera Wi-Fi lost")
+                connected(false)
+            }
         }
 
         // Tailscale's VPN blocks this app's traffic on the camera Wi-Fi: pause it (resumed in onStartCommand).
@@ -155,11 +168,13 @@ class SyncService : Service() {
             }
             val joinS = (SystemClock.elapsedRealtime() - t0) / 1000.0
             AppLog.add(this, "joined camera Wi-Fi in %.1f s".format(Locale.US, joinS))
+            connected(true)
             // Traffic goes over the camera network explicitly: mobile data stays the internet.
             sync(prefs, Camera.BASE, { r.openConnection(it) as HttpURLConnection }, joinS)
         } finally {
             cm.unregisterNetworkCallback(cb)      // releases the camera Wi-Fi: phone returns to normal
             AppLog.add(this, "left camera Wi-Fi")
+            connected(false)
         }
     }
 
@@ -200,6 +215,48 @@ class SyncService : Service() {
             r.error = "Lost the camera during the sync. Tap again: nothing is lost, it carries on."
         }
         finish(r.summary() + (joinS?.let { "\nJoined camera in %.0f s".format(Locale.US, it) } ?: ""))
+    }
+
+    /** Connect / disconnect sound, once each per sync (onLost and the release may both report the end). */
+    private fun connected(on: Boolean) {
+        if (connected.getAndSet(on) == on || !Prefs(this).sounds) return
+        chime(if (on) listOf(880.0, 1320.0) else listOf(1320.0, 880.0))
+    }
+
+    /** Two short sine beeps on the notification stream (follows its volume and silent mode). */
+    private fun chime(freqs: List<Double>) = thread(name = "chime") {
+        val rate = 44_100
+        val beep = rate * 120 / 1000
+        val gap = rate * 60 / 1000
+        val pcm = ShortArray(freqs.size * (beep + gap))
+        freqs.forEachIndexed { k, f ->
+            for (i in 0 until beep) {
+                val fade = minOf(i, beep - i, 400) / 400.0               // no clicks at the edges
+                pcm[k * (beep + gap) + i] =
+                    (Math.sin(2 * Math.PI * f * i / rate) * fade * 0.6 * Short.MAX_VALUE).toInt().toShort()
+            }
+        }
+        try {
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(rate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(pcm.size * 2)
+                .build()
+            try {
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(pcm.size * 1000L / rate + 100)
+            } finally {
+                track.release()
+            }
+        } catch (e: Exception) {
+            AppLog.add(this, "sound failed (${e.javaClass.simpleName})")
+        }
     }
 
     private fun joinDone() {

@@ -235,7 +235,10 @@ the parked car (better than about −75 dBm; see README). Otherwise use the Andr
    - joins the camera with `WifiNetworkSpecifier` (SSID + BSSID + passphrase) and sends its traffic
      over that network only, so mobile data stays the phone's internet;
    - waits for the file server (up to 45 s);
-   - runs `CamSync`, then releases the network.
+   - runs `CamSync`, then releases the network;
+   - beeps on joining the camera (two rising beeps) and on leaving or losing it (two falling beeps),
+     once each per sync. Notification stream, so silent mode mutes it. Setting "Connect / disconnect
+     sounds", default on.
 5. Result notification: "OK to switch off" ✅, partly synced ⚠️ (time limit), cancelled ⏹ or
    failed ❌, with a plain-words reason.
 

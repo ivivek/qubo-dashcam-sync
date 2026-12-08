@@ -24,7 +24,10 @@ class Prefs(c: Context) {
     var photos: Boolean
         get() = p.getBoolean("photos", true)
         set(v) = p.edit().putBoolean("photos", v).apply()
-    var mockHost: String                    // debug builds only: "127.0.0.1:18091" = tools/mockcam.py
+    var sounds: Boolean                     // beep on joining / leaving the camera Wi-Fi
+        get() = p.getBoolean("sounds", true)
+        set(v) = p.edit().putBoolean("sounds", v).apply()
+    var mockHost: String                   // debug builds only: "127.0.0.1:18091" = tools/mockcam.py
         get() = p.getString("mock_host", "") ?: ""
         set(v) = p.edit().putString("mock_host", v).apply()
     var tagWritten: Boolean

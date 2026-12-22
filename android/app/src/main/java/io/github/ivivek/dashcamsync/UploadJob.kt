@@ -193,5 +193,6 @@ class UploadJob : JobService() {
     private fun report(prefs: Prefs, text: String) {
         prefs.uploadText = text
         prefs.uploadAt = System.currentTimeMillis()
+        SyncService.showUpload(this, text)
     }
 }

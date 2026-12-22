@@ -243,6 +243,9 @@ the parked car (better than about −75 dBm; see README). Otherwise use the Andr
    failed ❌, with a plain-words reason. It counts the drives that got new GPS points and the new
    distance: km from the growth of each file's `pDS`, drives split where points stop for > 5 min
    (§1.9), looking at the touched days and the day before.
+   - With uploads set up it adds a "Pi:" line: "upload queued" at first, then the upload's outcome
+     (§2.5.4), silently, while the notification is showing or within the hour. Uploaded → the title
+     becomes "Dashcam synced and uploaded to the Pi"; waiting or failed → the collapsed text shows the Pi line.
 
 ### 2.2 One-time setup (in-app wizard)
 

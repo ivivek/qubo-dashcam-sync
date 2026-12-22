@@ -63,6 +63,57 @@ class SyncService : Service() {
         fun cancel(c: Context) {
             if (running) c.startService(Intent(c, SyncService::class.java).setAction(ACTION_CANCEL))
         }
+
+        /**
+         * UploadJob's outcome into the last sync's result, silently: while that notification is
+         * showing or the sync was within the hour. Later uploads only show on the app's card.
+         */
+        fun showUpload(c: Context, pi: String) {
+            val prefs = Prefs(c)
+            val nm = c.getSystemService(NotificationManager::class.java)
+            val showing = nm.activeNotifications.any { it.id == ID_RESULT }
+            if (prefs.lastText.isEmpty() || (!showing && System.currentTimeMillis() - prefs.lastAt > 3_600_000)) return
+            nm.notify(ID_RESULT, resultNote(c, prefs.lastText, pi, alert = false))
+        }
+
+        private const val PI_QUEUED = "⬆ upload queued"
+
+        /** [pi]: the upload line (queued, or UploadJob's result); null = uploads off. */
+        private fun resultNote(c: Context, text: String, pi: String?, alert: Boolean): Notification {
+            val icon = when {
+                text.startsWith("✅") -> android.R.drawable.stat_sys_download_done
+                text.startsWith("⚠️") || text.startsWith("⏹") -> android.R.drawable.stat_sys_warning
+                else -> android.R.drawable.stat_notify_error
+            }
+            val uploaded = pi?.startsWith("✅") == true
+            val title = when {
+                text.startsWith("✅") && uploaded -> "Dashcam synced and uploaded to the Pi"
+                text.startsWith("✅") -> "Dashcam synced · OK to switch off"
+                text.startsWith("⚠️") -> "Dashcam partly synced"
+                text.startsWith("⏹") -> "Dashcam sync cancelled"
+                else -> "Dashcam sync failed"
+            }
+            val lines = text.lines()
+            // Collapsed: the sync line, unless the upload is stuck (waiting / failed): then that.
+            val short = if (pi == null || uploaded || pi == PI_QUEUED) lines.first() else "Pi: $pi"
+            val big = if (pi == null) text else (listOf(lines.first(), "Pi: $pi") + lines.drop(1)).joinToString("\n")
+            return Notification.Builder(c, CH_RESULT)
+                .setSmallIcon(icon)
+                .setContentTitle(title)
+                .setContentText(short)
+                .setStyle(Notification.BigTextStyle().bigText(big))
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE))
+                .apply {
+                    if (!alert) {                                   // the upload's update: no second sound
+                        setOnlyAlertOnce(true)
+                        setGroup("silent")                          // only a summary may alert; there is none
+                        setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+                    }
+                }
+                .build()
+        }
     }
 
     @Volatile private var engine: CamSync? = null
@@ -363,12 +414,17 @@ class SyncService : Service() {
             steps.clear()
         }
         AppLog.add(this, msg.replace("\n", " · "))
-        Prefs(this).apply {
+        val prefs = Prefs(this).apply {
             lastAt = System.currentTimeMillis()
             lastText = msg
             if (msg.startsWith("✅")) lastOkAt = lastAt
         }
-        getSystemService(NotificationManager::class.java).notify(ID_RESULT, resultNote(msg))
+        val pi = when {                       // UploadJob runs after this and fills in the outcome
+            !prefs.uploadConfigured -> null
+            prefs.uploadBlocked -> prefs.uploadText
+            else -> PI_QUEUED
+        }
+        getSystemService(NotificationManager::class.java).notify(ID_RESULT, resultNote(this, msg, pi, alert = true))
     }
 
     private fun progress(phase: String, done: Int, total: Int) {
@@ -406,28 +462,6 @@ class SyncService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(openApp())
             .addAction(Notification.Action.Builder(null, "Cancel", stop).build())
-            .build()
-    }
-
-    private fun resultNote(text: String): Notification {
-        val icon = when {
-            text.startsWith("✅") -> android.R.drawable.stat_sys_download_done
-            text.startsWith("⚠️") || text.startsWith("⏹") -> android.R.drawable.stat_sys_warning
-            else -> android.R.drawable.stat_notify_error
-        }
-        val title = when {
-            text.startsWith("✅") -> "Dashcam synced · OK to switch off"
-            text.startsWith("⚠️") -> "Dashcam partly synced"
-            text.startsWith("⏹") -> "Dashcam sync cancelled"
-            else -> "Dashcam sync failed"
-        }
-        return Notification.Builder(this, CH_RESULT)
-            .setSmallIcon(icon)
-            .setContentTitle(title)
-            .setContentText(text.lineSequence().first())
-            .setStyle(Notification.BigTextStyle().bigText(text))
-            .setAutoCancel(true)
-            .setContentIntent(openApp())
             .build()
     }
 }

@@ -43,7 +43,7 @@ class SyncService : Service() {
 
     companion object {
         private const val CH_PROGRESS = "progress"      // silent, updated often
-        private const val CH_RESULT = "result"          // alerts once: "done, switch off"
+        private const val CH_RESULT = "done"            // pops up with a sound: "done, switch off"
         private const val ID_PROGRESS = 1
         private const val ID_RESULT = 2
         private const val ACTION_CANCEL = "cancel"
@@ -383,9 +383,10 @@ class SyncService : Service() {
     private fun channels() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.deleteNotificationChannel("sync")                        // single channel of versions <= 0.2
+        nm.deleteNotificationChannel("result")                      // DEFAULT: no pop-up; importance can't be raised
         nm.createNotificationChannels(listOf(
             NotificationChannel(CH_PROGRESS, "Sync progress", NotificationManager.IMPORTANCE_LOW),
-            NotificationChannel(CH_RESULT, "Sync result", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CH_RESULT, "Sync result", NotificationManager.IMPORTANCE_HIGH),   // heads-up
         ))
     }
 

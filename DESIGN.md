@@ -201,7 +201,7 @@ live-view path on 554 (every guess → 400).
 | `sanitize.py` | Turn an `explore-*` folder into a privacy-safe structural report |
 | `sync.py` | Mirror camera → `./footage/` (GPS/state by default, `--images`, `--video`), resumable, live progress, builds `footage/gpx/<date>.gpx` |
 | `analyze.py` | Privacy-safe summary of `./footage` (counts, formats, intervals — never coordinates/frames) |
-| `tools/gpscheck.py` | Missing GPS: camera or sync? Per day: GPS files (points, fix, span, gaps, trip km), camera-on runs from clip times, GPX vs GPS point count. Runs on a synced copy, the SD card, or the camera (`camera` mode, GET only). Counts and times only |
+| `tools/gpscheck.py` | Missing GPS: camera or sync? Per day: GPS files (points, fix, span, gaps, trip km), camera-on runs from clip times, GPX vs GPS point count. Runs on a synced copy, the SD card, or the camera (`camera` mode, GET only). Counts and times only. On the phone: the app's debug camera check (§2.3) |
 | `tools/cardcheck.sh` | GPS/photo files on the SD card that are missing in a synced copy (counts per folder) |
 | `car_watch.py` | Raspberry Pi garage watcher: detects camera SSID, joins it (NetworkManager), runs `sync.py` repeatedly until the camera disappears, sends a Telegram summary (points, km, photos, storage) |
 | `dashcam.conf.example`, `dashcam-watch.service`, `install-pi.sh` | Config template, systemd unit, installer for the watcher |
@@ -269,6 +269,14 @@ the parked car (better than about −75 dBm; see README). Otherwise use the Andr
   downloaded are not listed again). Growing GPS files are re-fetched only when their size changes.
 - Cancel cuts the request in flight. Files already downloaded are kept.
 - GET/HEAD only.
+- **Camera check** (`CamCheck.kt`, debug builds only: Settings → Debug: camera check, or
+  `--es check 1` on `TapActivity`): the app-side counterpart of `tools/gpscheck.py camera`, for when
+  no laptop or Pi can reach the car. A GPS-only sync, then the camera's folder listings (no file
+  reads). A drive = video clips with no break over 3 min; for each it compares the camera's GPS
+  files with the phone's: ⚠️ camera (no GPS file, or no fix), ❌ sync (on the camera, not on the
+  phone), ✅ (points, km). Also flags non-date folders the sync skips and a wrong camera clock. The
+  report (times and counts) goes to `files/camcheck.txt` and the Camera check screen; the log and
+  the notification get counts only. Normal syncs never run it.
 
 ### 2.4 Storage
 

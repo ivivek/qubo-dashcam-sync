@@ -39,7 +39,15 @@ class CamSync(
             null
         }
 
-        private fun name(path: String) = path.trimEnd('/').substringAfterLast('/')
+        fun name(path: String) = path.trimEnd('/').substringAfterLast('/')
+
+        /** Rows of a camera "Index of" page for [path]: (absolute path, human size); folders end in '/'. */
+        fun parseListing(html: String, path: String): List<Pair<String, String>> =
+            ROW.findAll(html).map { it.groupValues[1] to it.groupValues[3] }
+                .filter { !it.first.endsWith("/..") }
+                .map { if (it.first.startsWith("/")) it else (path + it.first) to it.second }
+                .filter { it.first.startsWith(path) && it.first != path }
+                .toList()
     }
 
     class Result {
@@ -261,12 +269,7 @@ class CamSync(
         try {
             if (c.responseCode == 404) return null
             if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} listing")
-            val html = c.inputStream.bufferedReader().readText()
-            return ROW.findAll(html).map { Entry(it.groupValues[1], it.groupValues[3]) }
-                .filter { !it.path.endsWith("/..") }
-                .map { if (it.path.startsWith("/")) it else Entry(path + it.path, it.listedSize) }
-                .filter { it.path.startsWith(path) && it.path != path }
-                .toList()
+            return parseListing(c.inputStream.bufferedReader().readText(), path).map { Entry(it.first, it.second) }
         } finally {
             c.disconnect()
         }

@@ -77,6 +77,8 @@ class TapActivity : Activity() {
             return finish()
         }
         source = intent.getStringExtra("source") ?: "nfc"
+        // Debug builds: `--es check 1` = GPS sync, then the camera-vs-phone check (Settings → Camera check).
+        if (BuildConfig.DEBUG && intent.hasExtra("check")) source = "check"
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
         AppLog.add(this, "sync requested ($source, phone ${if (locked) "locked" else "unlocked"})")
         if (SyncService.running) return finish()

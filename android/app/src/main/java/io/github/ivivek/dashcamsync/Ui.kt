@@ -83,7 +83,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
-enum class Screen { Home, Setup, Settings, Log, Upload }
+enum class Screen { Home, Setup, Settings, Log, Upload, Check }
 
 @Composable
 fun App(tools: CameraTools) {
@@ -101,14 +101,17 @@ fun App(tools: CameraTools) {
     }
     val firstRun = screen == Screen.Setup && !prefs.setupSeen
     BackHandler(enabled = screen != Screen.Home && !firstRun) {
-        screen = if (screen == Screen.Log || screen == Screen.Upload) Screen.Settings else Screen.Home
+        screen = if (screen == Screen.Log || screen == Screen.Upload || screen == Screen.Check) Screen.Settings
+                 else Screen.Home
     }
     when (screen) {
         Screen.Home -> HomeScreen(prefs, tick, onSettings = { screen = Screen.Settings }, onSetup = { screen = Screen.Setup })
         Screen.Setup -> SetupScreen(prefs, tools, tick, onDone = { prefs.setupSeen = true; screen = Screen.Home })
         Screen.Settings -> SettingsScreen(prefs, onBack = { screen = Screen.Home },
-            onSetup = { screen = Screen.Setup }, onLog = { screen = Screen.Log }, onUpload = { screen = Screen.Upload })
+            onSetup = { screen = Screen.Setup }, onLog = { screen = Screen.Log }, onUpload = { screen = Screen.Upload },
+            onCheck = { screen = Screen.Check })
         Screen.Log -> LogScreen(tick, onBack = { screen = Screen.Settings })
+        Screen.Check -> CheckScreen(tick, onBack = { screen = Screen.Settings })
         Screen.Upload -> UploadScreen(prefs, onBack = { screen = Screen.Settings })
     }
 }
@@ -392,7 +395,7 @@ private fun CheckRow(label: String, ok: Boolean, action: String, onFix: () -> Un
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onSetup: () -> Unit, onLog: () -> Unit,
-                           onUpload: () -> Unit) {
+                           onUpload: () -> Unit, onCheck: () -> Unit) {
     val c = LocalContext.current
     Scaffold(topBar = {
         TopAppBar(title = { Text("Settings") }, navigationIcon = {
@@ -441,6 +444,9 @@ private fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onSetup: () -> Unit
                 supportingContent = { Text("Status lines only, for troubleshooting") },
                 modifier = Modifier.clickable(onClick = onLog))
             if (BuildConfig.DEBUG) {
+                ListItem(headlineContent = { Text("Debug: camera check") },
+                    supportingContent = { Text("Missing drives: camera or sync? Compares the camera with this phone") },
+                    modifier = Modifier.clickable(onClick = onCheck))
                 var mock by remember { mutableStateOf(prefs.mockHost) }
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(mock, { mock = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -567,6 +573,42 @@ private fun UploadScreen(prefs: Prefs, onBack: () -> Unit) {
                     url = ""; token = ""; pin = ""
                     msg = "Uploads turned off."
                 }) { Text("Turn off uploads") }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- Camera check
+
+/** Debug builds: runs the camera-vs-phone check (a GPS sync first) and shows its last report. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CheckScreen(tick: Int, onBack: () -> Unit) {
+    val c = LocalContext.current
+    val report = remember(tick / 2) { Prefs.checkReport(c).takeIf { it.exists() }?.readText()?.trim().orEmpty() }
+    Scaffold(topBar = {
+        TopAppBar(title = { Text("Camera check") }, navigationIcon = {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+        })
+    }) { pad ->
+        Column(
+            Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("In the car with the ignition on. Syncs GPS first, then lists the camera's folders " +
+                "(nothing is read or changed on it) and compares each drive with this phone.",
+                style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = { TapActivity.start(c, "check") }, enabled = !SyncStatus.running,
+                modifier = Modifier.fillMaxWidth()) {
+                Text(if (SyncStatus.running) "${SyncStatus.phase}…" else "Check camera vs phone")
+            }
+            Text("⚠️ camera: video but no GPS, or no fix → the camera didn't capture it.\n" +
+                "❌ sync: the camera has GPS the phone doesn't → a sync problem.\n" +
+                "✅ on the phone: look at trip counting or the upload instead.",
+                style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+            SelectionContainer {
+                Text(report.ifEmpty { "No check yet" }, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             }
         }
     }

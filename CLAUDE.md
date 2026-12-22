@@ -101,6 +101,8 @@ known about the camera (ports, SD card layout, GPS format, timing).
   - `adb shell am start -n io.github.ivivek.dashcamsync/.TapActivity --es mock 127.0.0.1:18091`
     switches to the mock camera (`--es mock '""'` switches back), and starting `TapActivity`
     without the extra syncs;
+  - `--es check 1` (or Settings → Debug: camera check) runs a GPS sync plus the camera-vs-phone
+    check (`CamCheck.kt`); its report is `files/camcheck.txt` (times and counts, readable via `run-as`);
   - mock syncs fake a 5 s join (so the dialog and Cancel can be tested); `MOCK_DELAY=1` on
     `mockcam.py` slows every response, like a weak link;
   - `adb reverse` drops when the phone reconnects. If mock syncs say "camera is still starting",

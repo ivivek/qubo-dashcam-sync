@@ -83,6 +83,8 @@ class Prefs(c: Context) {
         fun footage(c: Context) = File(c.getExternalFilesDir(null), "footage")
         /** Debug builds: data from the mock camera, kept apart so fake GPS never mixes into real GPX. */
         fun footageMock(c: Context) = File(c.getExternalFilesDir(null), "footage-mock")
+        /** Debug: the last camera check's report (times and counts), app-private, never uploaded. */
+        fun checkReport(c: Context) = File(c.filesDir, "camcheck.txt")
     }
 }
 

@@ -29,6 +29,8 @@ import android.os.SystemClock
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -117,6 +119,8 @@ class SyncService : Service() {
     }
 
     @Volatile private var engine: CamSync? = null
+    @Volatile private var checker: CamCheck? = null
+    private var check = false                        // debug "Check camera vs phone": GPS sync, then CamCheck
     private val onCamera = AtomicBoolean(false)    // joined, result not out yet: losing the camera beeps
     private val steps = mutableListOf<String>()      // "join 7.1 s", ...: one timing line per sync
     private var stepT = 0L
@@ -129,6 +133,7 @@ class SyncService : Service() {
             if (running) {
                 cancel = true
                 engine?.abort()
+                checker?.abort()
                 AppLog.add(this, "cancel requested")
             } else stopSelf()
             return START_NOT_STICKY
@@ -145,6 +150,7 @@ class SyncService : Service() {
         cancel = false
         SyncStatus.running = true
         val source = intent?.getStringExtra("source") ?: "?"
+        check = BuildConfig.DEBUG && source == "check"
         thread(name = "sync") {
             try {
                 run(source)
@@ -290,14 +296,32 @@ class SyncService : Service() {
             cancelled = { cancel },
         )
         engine = cs
-        val r = cs.run(prefs.timeLimitS * 1000L, prefs.photos)
+        val r = cs.run(prefs.timeLimitS * 1000L, prefs.photos && !check)
         engine = null
         step("sync")
         if (r.error != null) {
             AppLog.add(this, "sync error: ${r.error}")
             r.error = "Lost the camera during the sync. Tap again: nothing is lost, it carries on."
         }
-        finish(r.summary() + (joinS?.let { "\nJoined camera in %.0f s".format(Locale.US, it) } ?: ""))
+        val checked = if (check && r.error == null && !cancel) "\n" + checkCamera(base, dest, open, mock = joinS == null) else ""
+        finish(r.summary() + checked + (joinS?.let { "\nJoined camera in %.0f s".format(Locale.US, it) } ?: ""))
+    }
+
+    /** Debug: camera vs phone, drive by drive, into Prefs.checkReport(); returns the summary line. */
+    private fun checkCamera(base: String, dest: File, open: (URL) -> HttpURLConnection, mock: Boolean): String {
+        val cc = CamCheck(base, dest, open,
+            progress = { done, total -> progress("Checking camera, day", done, total) },
+            cancelled = { cancel },
+        )
+        checker = cc
+        val r = cc.run(60_000)
+        checker = null
+        step("check")
+        val at = SimpleDateFormat("dd-MMM-yyyy HH:mm", Locale.US).format(Date())
+        Prefs.checkReport(this).writeText("Checked $at" + (if (mock) " (mock camera)" else "") + "\n" + r.text() + "\n")
+        AppLog.add(this, "check: ${r.days} days, ${r.drives} drives, no GPS ${r.noGps}, no fix ${r.noFix}, " +
+            "missing ${r.missing}, odd ${r.odd}" + (if (r.stopped) ", stopped early" else "") + (r.error?.let { ", $it" } ?: ""))
+        return r.summary()
     }
 
     /**

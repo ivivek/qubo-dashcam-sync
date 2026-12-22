@@ -66,7 +66,7 @@ class SyncService : Service() {
     }
 
     @Volatile private var engine: CamSync? = null
-    private val connected = AtomicBoolean(false)   // on the camera Wi-Fi: the disconnect sound is owed
+    private val onCamera = AtomicBoolean(false)    // joined, result not out yet: losing the camera beeps
     private val steps = mutableListOf<String>()      // "join 7.1 s", ...: one timing line per sync
     private var stepT = 0L
     private var startT = 0L
@@ -129,12 +129,8 @@ class SyncService : Service() {
             step("join (pretend)")
             joinDone()
             if (cancel) return finish("⏹ Cancelled")
-            connected(true)
-            try {
-                return sync(prefs, "http://${prefs.mockHost.trim()}", { it.openConnection() as HttpURLConnection }, null)
-            } finally {
-                connected(false)
-            }
+            joined()
+            return sync(prefs, "http://${prefs.mockHost.trim()}", { it.openConnection() as HttpURLConnection }, null)
         }
         if (prefs.ssid.isEmpty()) {
             joinDone()
@@ -169,7 +165,7 @@ class SyncService : Service() {
             override fun onUnavailable() { result.offer("not found or declined") }
             override fun onLost(network: Network) {
                 AppLog.add(this@SyncService, "camera Wi-Fi lost")
-                connected(false)
+                if (onCamera.getAndSet(false) && Prefs(this@SyncService).sounds) chime(listOf(1320.0, 880.0, 587.0))
             }
         }
 
@@ -203,13 +199,12 @@ class SyncService : Service() {
             }
             val joinS = (SystemClock.elapsedRealtime() - t0) / 1000.0
             AppLog.add(this, "joined camera Wi-Fi in %.1f s".format(Locale.US, joinS))
-            connected(true)
+            joined()
             // Traffic goes over the camera network explicitly: mobile data stays the internet.
             sync(prefs, Camera.BASE, { r.openConnection(it) as HttpURLConnection }, joinS)
         } finally {
             cm.unregisterNetworkCallback(cb)      // releases the camera Wi-Fi: phone returns to normal
             AppLog.add(this, "left camera Wi-Fi")
-            connected(false)
         }
     }
 
@@ -254,17 +249,21 @@ class SyncService : Service() {
         finish(r.summary() + (joinS?.let { "\nJoined camera in %.0f s".format(Locale.US, it) } ?: ""))
     }
 
-    /** Connect / disconnect sound, once each per sync (onLost and the release may both report the end). */
-    private fun connected(on: Boolean) {
-        if (connected.getAndSet(on) == on || !Prefs(this).sounds) return
-        chime(if (on) listOf(880.0, 1320.0) else listOf(1320.0, 880.0))
+    /**
+     * Rising beep on joining the camera. A normal end has no beep of its own: the result pops up
+     * with its sound (syncs take 1–3 s, so a leave beep would blur into it). Only losing the camera
+     * before the result beeps (falling, in onLost).
+     */
+    private fun joined() {
+        onCamera.set(true)
+        if (Prefs(this).sounds) chime(listOf(660.0, 990.0))
     }
 
-    /** Two short sine beeps on the notification stream (follows its volume and silent mode). */
+    /** Short sine beeps on the notification stream (follows its volume and silent mode). */
     private fun chime(freqs: List<Double>) = thread(name = "chime") {
         val rate = 44_100
-        val beep = rate * 120 / 1000
-        val gap = rate * 60 / 1000
+        val beep = rate * 200 / 1000
+        val gap = rate * 40 / 1000
         val pcm = ShortArray(freqs.size * (beep + gap))
         freqs.forEachIndexed { k, f ->
             for (i in 0 until beep) {
@@ -357,6 +356,7 @@ class SyncService : Service() {
     }
 
     private fun finish(msg: String) {
+        onCamera.set(false)                   // the result's own sound covers the end from here
         if (steps.isNotEmpty()) {
             val total = (SystemClock.elapsedRealtime() - startT) / 1000.0
             AppLog.add(this, "timing: ${steps.joinToString(", ")} (total %.1f s)".format(Locale.US, total))

@@ -416,9 +416,9 @@ private fun SettingsScreen(prefs: Prefs, onBack: () -> Unit, onSetup: () -> Unit
             )
             var sounds by remember { mutableStateOf(prefs.sounds) }
             ListItem(
-                headlineContent = { Text("Connect / disconnect sounds") },
-                supportingContent = { Text("Two rising beeps on joining the camera, two falling beeps on leaving it. " +
-                    "Uses the notification volume.") },
+                headlineContent = { Text("Camera sounds") },
+                supportingContent = { Text("Rising beep on joining the camera, falling beep if it's lost mid-sync. " +
+                    "The result pops up with its own sound. Uses the notification volume.") },
                 trailingContent = { Switch(sounds, { sounds = it; prefs.sounds = it }) },
             )
             if (TailscalePause.installed(c)) {

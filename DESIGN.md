@@ -236,10 +236,10 @@ the parked car (better than about −75 dBm; see README). Otherwise use the Andr
      over that network only, so mobile data stays the phone's internet;
    - waits for the file server (up to 45 s);
    - runs `CamSync`, then releases the network;
-   - beeps on joining the camera (two rising beeps) and on leaving or losing it (two falling beeps),
-     once each per sync. Notification stream, so silent mode mutes it. Setting "Connect / disconnect
-     sounds", default on.
-5. Result notification: "OK to switch off" ✅, partly synced ⚠️ (time limit), cancelled ⏹ or
+   - beeps on joining the camera (rising) and on losing it before the result (falling). A normal
+     end has no beep: syncs take 1–3 s, so a leave beep blurred into the result's sound. Notification
+     stream, so silent mode mutes it. Setting "Camera sounds", default on.
+5. Result notification (high importance, so it pops up on screen with a sound): "OK to switch off" ✅, partly synced ⚠️ (time limit), cancelled ⏹ or
    failed ❌, with a plain-words reason. It counts the drives that got new GPS points and the new
    distance: km from the growth of each file's `pDS`, drives split where points stop for > 5 min
    (§1.9), looking at the touched days and the day before.

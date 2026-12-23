@@ -91,7 +91,7 @@ class CamSync(
     private class Entry(val path: String, val listedSize: String)
 
     private val r = Result()
-    private val newGps = mutableSetOf<File>()            // local GPS files that got new points
+    private val newGps = mutableMapOf<File, Long>()      // local GPS files that got new points -> bytes before
     @Volatile private var current: HttpURLConnection? = null   // for abort()
     private var deadline = 0L
     private val closed = mutableSetOf<String>()          // GPS files that can't change any more
@@ -175,6 +175,7 @@ class CamSync(
         try {
             var oldPts = 0
             var oldKm = 0.0
+            val oldSize = if (local.exists()) local.length() else 0L
             if (local.exists()) {
                 if (headSize(remote) == local.length()) {
                     if (older) closed += remote
@@ -188,7 +189,7 @@ class CamSync(
             val pts = points(local) - oldPts
             r.gpsPoints += pts
             r.km += maxOf(0.0, Trips.km(local) - oldKm)
-            if (pts > 0) newGps += local
+            if (pts > 0) newGps[local] = minOf(newGps[local] ?: oldSize, oldSize)
             r.gpxDays += name(remote.substringBeforeLast("/GPS/"))
             if (older) closed += remote
         } catch (e: Exception) {

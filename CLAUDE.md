@@ -84,7 +84,8 @@ known about the camera (ports, SD card layout, GPS format, timing).
   - Behaviour changes to the GPS logic should match `sync.py`.
 - Tests: `python3 tools/mockcam.py 18091 &` and `python3 tools/devreceiver.py 18443 &`, then
   `MOCK_URL=http://127.0.0.1:18091 RECEIVER_PAIRING=$PWD/receiver-dev/pairing.env bash android/build.sh test`.
-  Receiver alone: `python3 tools/test_receiver.py`.
+  Receiver alone: `python3 tools/test_receiver.py`. Trip counting (`trips.py`): `python3 tools/test_trips.py`.
+  The mock's growing GPS file breaks `CamSyncTest`'s km check after a few minutes: restart the mock first.
 - Upload to the Pi (`Uploader.kt` platform-free like `CamSync`, `UploadJob` = JobScheduler): mock
   data (`footage-mock/`) only to `127.0.0.1`, real data only to Tailscale over the VPN. On the
   phone: `adb reverse tcp:18443 tcp:18443`, then `bash tools/devpair.sh`; `--es upload '""'` on

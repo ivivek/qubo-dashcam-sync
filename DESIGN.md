@@ -151,6 +151,9 @@ live-view path on 554 (every guess → 400).
   | `Alt` | altitude (m), presumably | float, never negative |
 - **Sampling:** one point every 1–4 s (median 2 s).
 - **File rotation:** a drive is split into **~5-minute files** (median 5.0 min; 30/40 files start ≤10 s after the previous one ends); new file after longer breaks (trip start). Max file span seen: 221 min.
+  - **Not always:** one file was seen running on across a 69-min stop (points, then nothing for
+    69 min, then the next drive's points, `DS` continuing). So trips are split on gaps between
+    points, not between files.
 - **Files grow** while open (re-download by size works); closed files don't change.
 - Each `GPS/` folder also has `gps.bin` / `gpsBk.bin` (binary, likely index of the `.gps` files).
 - Indoors/parked: no fix → no points (first observation: 2 points then nothing).
@@ -241,7 +244,7 @@ the parked car (better than about −75 dBm; see README). Otherwise use the Andr
      stream, so silent mode mutes it. Setting "Camera sounds", default on.
 5. Result notification (high importance, so it pops up on screen with a sound): "OK to switch off" ✅, partly synced ⚠️ (time limit), cancelled ⏹ or
    failed ❌, with a plain-words reason. It counts the drives that got new GPS points and the new
-   distance: km from the growth of each file's `pDS`, drives split where points stop for > 5 min
+   distance: km from the growth of each file's `pDS`, drives split where points stop for > 5 min (also inside one file; only drives with new points count)
    (§1.9), looking at the touched days and the day before.
    - With uploads set up it adds a "Pi:" line: "upload queued" at first, then the upload's outcome
      (§2.5.4), silently, while the notification is showing or within the hour. Uploaded → the title
@@ -271,12 +274,20 @@ the parked car (better than about −75 dBm; see README). Otherwise use the Andr
 - GET/HEAD only.
 - **Camera check** (`CamCheck.kt`, debug builds only: Settings → Debug: camera check, or
   `--es check 1` on `TapActivity`): the app-side counterpart of `tools/gpscheck.py camera`, for when
-  no laptop or Pi can reach the car. A GPS-only sync, then the camera's folder listings (no file
-  reads). A drive = video clips with no break over 3 min; for each it compares the camera's GPS
-  files with the phone's: ⚠️ camera (no GPS file, or no fix), ❌ sync (on the camera, not on the
-  phone), ✅ (points, km). Also flags non-date folders the sync skips and a wrong camera clock. The
-  report (times and counts) goes to `files/camcheck.txt` and the Camera check screen; the log and
-  the notification get counts only. Normal syncs never run it.
+  no laptop or Pi can reach the car. A GPS-only sync, then the camera's folder listings
+  (Recordings, Timelapse, Images); the only file bytes read are the 16-byte MP4 box headers of a
+  drive's last clip.
+  - A drive = video clips (locked ones in `Recordings/Emergency00/` included) with no break over
+    3 min. Per drive: ❌ sync (GPS on the camera, not on the phone), ⚠️ camera (no GPS, or no fix),
+    or ✅ with points, km and how much of the drive the GPS covers ("GPS in 9 of 26 min, 1 point
+    per 30 s"); jolts (EVENT photos, locked clips).
+  - Per break of up to 90 min between drives: did the last clip get its `moov` index (finished)
+    or not (cut off: power lost?), and did the timelapse photos (every 12.3 s while powered, §1.8)
+    go on (camera on, not recording) or stop too (camera off)? GPS points outside every drive get
+    their own line (GPS without video). Each day lists when the camera had power, from the photos.
+  - Also flags GPS in folders the sync skips and a wrong camera clock. The report (times and counts)
+    goes to `files/camcheck.txt` and the Camera check screen; the log and the notification get
+    counts only. Normal syncs never run it. `MOCK_GAPS=1` on `mockcam.py` serves a day with each case.
 
 ### 2.4 Storage
 

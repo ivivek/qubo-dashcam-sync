@@ -20,46 +20,52 @@ object Trips {
 
     fun km(f: File) = km(f.readText())
 
-    /** First and last point time (ms) of a GPS file, or null without points. */
-    private fun span(f: File): Pair<Long, Long>? {
-        var first: Long? = null
-        var last = 0L
-        f.forEachLine { line ->
-            if (!line.startsWith("T-")) return@forEachLine
-            val t = line.substring(2).substringBefore('\t').toLongOrNull() ?: return@forEachLine
-            if (first == null) first = t
-            last = maxOf(last, t)
+    /** (time ms, new?) of each point; points starting at byte [newFrom] or later are new. */
+    private fun points(f: File, newFrom: Long): List<Pair<Long, Boolean>> {
+        val out = mutableListOf<Pair<Long, Boolean>>()
+        val bytes = f.readBytes()
+        var start = 0
+        while (start < bytes.size) {
+            var end = start
+            while (end < bytes.size && bytes[end] != '\n'.code.toByte()) end++
+            if (end - start > 2 && bytes[start] == 'T'.code.toByte() && bytes[start + 1] == '-'.code.toByte()) {
+                var k = start + 2
+                while (k < end && bytes[k] != '\t'.code.toByte() && bytes[k] != '\r'.code.toByte()) k++
+                String(bytes, start + 2, k - start - 2).toLongOrNull()?.let { out += it to (start >= newFrom) }
+            }
+            start = end + 1
         }
-        return first?.let { it to last }
+        return out
     }
 
     /**
-     * Drives with new data in [changed] (GPS files under <dev>/Recordings/<day>/GPS/): all GPS files of
-     * those days and the day before (a drive past midnight) are split where points stop for more than
-     * 5 min, and the parts holding a changed file are counted.
+     * Drives with new points. [changed]: GPS files under <dev>/Recordings/<day>/GPS/ -> the bytes each had
+     * before (0 = new file). The points of all GPS files of those days and the day before (a drive past
+     * midnight) are split where they stop for more than 5 min, also inside one file (the camera sometimes
+     * keeps a file across a stop), and the parts holding new points are counted.
      */
-    fun count(changed: Set<File>): Int {
+    fun count(changed: Map<File, Long>): Int {
         if (changed.isEmpty()) return 0
         val fmt = SimpleDateFormat("dd-MMM-yyyy", Locale.US)
-        val dirs = changed.mapNotNull { it.parentFile }.toMutableSet()
+        val dirs = changed.keys.mapNotNull { it.parentFile }.toMutableSet()
         for (d in dirs.toList()) {
             val day = d.parentFile ?: continue
             val ms = CamSync.dayMs(day.name) ?: continue
             dirs += File(File(day.parentFile, fmt.format(ms - 86_400_000L)), "GPS")
         }
-        val files = dirs.flatMap { it.listFiles().orEmpty().filter { f -> GPS_NAME.matches(f.name) } }
-            .mapNotNull { f -> span(f)?.let { f to it } }
-            .sortedBy { it.second.first }
+        val pts = dirs.flatMap { it.listFiles().orEmpty().filter { f -> GPS_NAME.matches(f.name) } }
+            .flatMap { f -> points(f, changed[f] ?: Long.MAX_VALUE) }
+            .sortedBy { it.first }
         var trips = 0
-        var lastEnd = Long.MIN_VALUE / 2
+        var last = Long.MIN_VALUE / 2
         var counted = false
-        for ((f, sp) in files) {
-            if (sp.first - lastEnd > GAP_MS) counted = false   // a new drive starts here
-            if (!counted && f in changed) {
+        for ((t, new) in pts) {
+            if (t - last > GAP_MS) counted = false            // a new drive starts here
+            if (!counted && new) {
                 trips++
                 counted = true
             }
-            lastEnd = maxOf(lastEnd, sp.second)
+            last = t
         }
         return trips
     }

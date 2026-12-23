@@ -65,4 +65,46 @@ class CamCheckTest {
 
         dest.deleteRecursively()
     }
+
+    /** The mock's troubled day (MOCK_GAPS=1, own mock on port 18097): every kind of evidence. */
+    @Test
+    fun gapsAndStops() {
+        val script = File("../../tools/mockcam.py")
+        assumeTrue("needs tools/mockcam.py and python3", script.exists())
+        val port = 18097
+        val mock = ProcessBuilder("python3", script.path, "$port").apply {
+            environment()["MOCK_GAPS"] = "1"
+            redirectErrorStream(true)
+            redirectOutput(File("/dev/null"))                // Redirect.DISCARD isn't in the Android API
+        }.start()
+        try {
+            val base = "http://127.0.0.1:$port"
+            for (i in 0 until 50) {
+                try { (URL("$base/").openConnection() as HttpURLConnection).apply { connectTimeout = 200 }.responseCode; break }
+                catch (e: Exception) { Thread.sleep(100) }
+            }
+            val dest = Files.createTempDirectory("camcheck").toFile()
+            CamSync(base, dest, open).run(60_000, photos = false)
+            val r = CamCheck(base, dest, open).run(60_000).also { println(it.text()) }
+            assertEquals(null, r.error)
+            assertEquals(0, r.missing)
+            assertEquals(5, r.drives)                       // A, B, C + yesterday + today
+            assertEquals(1, r.noGps)                        // C
+            assertEquals(1, r.unfinished)                   // A's last clip has no moov
+            assertEquals(1, r.onStops)                      // A -> B: photos go on
+            assertEquals(1, r.offStops)                     // B -> C: nothing
+            val text = r.text()
+            assertTrue(text.contains("Locked clips (Emergency00): 1"))
+            assertTrue(text.contains("1 locked"))
+            assertTrue(text.contains("· jolt "))
+            assertTrue(text.contains("last clip cut off"))
+            assertTrue(text.contains("last clip finished"))  // B
+            assertTrue(text.contains("⚠️ GPS without video"))  // A's GPS file runs on through the break
+            assertTrue(text.contains("camera on (photos): "))
+            assertTrue(text.contains("GPS in "))
+            dest.deleteRecursively()
+        } finally {
+            mock.destroy()
+        }
+    }
 }

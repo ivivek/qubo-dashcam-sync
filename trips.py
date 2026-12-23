@@ -23,20 +23,19 @@ def km(data):
     return max(vals, default=0.0)
 
 
-def _span(path):
-    """(first, last) point time in ms, or None without points."""
-    first = last = None
+def _points(path, new_from):
+    """[(time ms, new?)] for each point; points starting at byte `new_from` or later are new."""
+    out, pos = [], 0
     with open(path, "rb") as f:
         for line in f:
+            start, pos = pos, pos + len(line)
             if not line.startswith(b"T-"):
                 continue
             try:
-                t = int(line[2:].split(b"\t", 1)[0])
+                out.append((int(line[2:].split(b"\t", 1)[0]), start >= new_from))
             except ValueError:
                 continue
-            first = t if first is None else first
-            last = t if last is None else max(last, t)
-    return None if first is None else (first, last)
+    return out
 
 
 def _day_before(name):
@@ -50,10 +49,14 @@ def _day_before(name):
 
 
 def count(changed):
-    """Drives with new data in `changed` (paths of .../Recordings/<day>/GPS/G_*.gps): all GPS files
-    of those days and the day before (a drive past midnight) are split where points stop for more
-    than 5 min, and the parts holding a changed file are counted."""
-    changed = {os.path.realpath(p) for p in changed}
+    """Drives with new points. `changed`: {path of .../Recordings/<day>/GPS/G_*.gps: bytes it had
+    before} (0 = new file; a plain list of paths = all new). The points of all GPS files of those
+    days and the day before (a drive past midnight) are split where they stop for more than 5 min,
+    also inside one file (the camera sometimes keeps a file across a stop), and the parts holding
+    new points are counted."""
+    if not isinstance(changed, dict):
+        changed = dict.fromkeys(changed, 0)
+    changed = {os.path.realpath(p): old for p, old in changed.items()}
     if not changed:
         return 0
     dirs = {os.path.dirname(p) for p in changed}
@@ -62,7 +65,7 @@ def count(changed):
         prev = _day_before(os.path.basename(day_dir))
         if prev:
             dirs.add(os.path.join(os.path.dirname(day_dir), prev, "GPS"))
-    spans = []
+    points = []
     for d in dirs:
         try:
             names = os.listdir(d)
@@ -71,18 +74,16 @@ def count(changed):
         for n in names:
             if GPS_NAME.fullmatch(n):
                 p = os.path.realpath(os.path.join(d, n))
-                s = _span(p)
-                if s:
-                    spans.append((s, p))
-    spans.sort()
-    trips, last_end, counted = 0, None, False
-    for (first, last), p in spans:
-        if last_end is None or first - last_end > GAP_MS:
+                points += _points(p, changed.get(p, float("inf")))
+    points.sort()
+    trips, last, counted = 0, None, False
+    for t, new in points:
+        if last is None or t - last > GAP_MS:
             counted = False                  # a new drive starts here
-        if not counted and p in changed:
+        if not counted and new:
             trips += 1
             counted = True
-        last_end = last if last_end is None else max(last_end, last)
+        last = t
     return trips
 
 

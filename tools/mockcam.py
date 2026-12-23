@@ -13,6 +13,11 @@ camera on :8080. Contents (relative to start time):
 MOCK_NOW=epoch (env): fixed "now", so a restarted mock serves the same files.
 MOCK_CUT=N (env): drop the connection after N bytes of each video, like a weak link.
 MOCK_DELAY=secs (env): wait this long before each response, like a slow camera link.
+MOCK_GAPS=1 (env): also a troubled day 2 days back, for the app's camera check: drive A
+  10:00-10:10 ends in an unfinished clip (power cut) with a jolt (EVENT photo + a locked clip in
+  Recordings/Emergency00/); 10:10-10:25 no video but photos and GPS go on (camera on, not
+  recording; one GPS file runs through the gap); drive B 10:25-10:40; 10:40-11:00 nothing
+  (camera off); drive C 11:00-11:04 without GPS.
 MOCK_HOST=addr (env): bind address (default 127.0.0.1; with `adb reverse tcp:PORT tcp:PORT`
   a phone reaches it as 127.0.0.1:PORT).
 """
@@ -78,6 +83,22 @@ add_photos(NOW - 86400 - 600, 1200)
 add_photos(NOW - 1800, 1800)
 FILES[f"{DEV}Images/{time.strftime('%d-%b-%Y', time.localtime(NOW - 900))}/"
       f"EVENT_{time.strftime('%d%m%Y%H%M%S', time.localtime(NOW - 900))}.jpeg"] = b"\xff\xd8EVENT\xff\xd9"
+if os.environ.get("MOCK_GAPS"):
+    _lt = time.localtime(NOW - 2 * 86400)
+    G0 = time.mktime((_lt.tm_year, _lt.tm_mon, _lt.tm_mday, 10, 0, 0, 0, 0, -1))   # 10:00 local
+    GDAY = time.strftime('%d-%b-%Y', time.localtime(G0))
+    add_clips(G0, 10, recording_last=True)            # A: last clip without moov = power cut
+    add_clips(G0 + 25 * 60, 15)                       # B
+    add_clips(G0 + 60 * 60, 4)                        # C: no GPS file
+    FILES[f"{DEV}Recordings/{GDAY}/GPS/G_{int(G0 * 1000)}.gps"] = gps_lines(G0, 750)       # 10:00-10:25
+    FILES[f"{DEV}Recordings/{GDAY}/GPS/G_{int((G0 + 1500) * 1000)}.gps"] = gps_lines(G0 + 1500, 450)
+    add_photos(G0, 40 * 60)                           # photos on through the 10:10-10:25 gap
+    add_photos(G0 + 60 * 60, 4 * 60)
+    _jolt = G0 + 8 * 60 + 30
+    FILES[f"{DEV}Recordings/Emergency00/VIDEO_{time.strftime('%d%m%Y%H%M%S', time.localtime(_jolt))}_"
+          f"{int(_jolt * 1000)}.mp4"] = mp4(1000)
+    FILES[f"{DEV}Images/{GDAY}/EVENT_{time.strftime('%d%m%Y%H%M%S', time.localtime(_jolt))}.jpeg"] = \
+        b"\xff\xd8EVENT\xff\xd9"
 FILES[f"{DEV}heartbeat.txt"] = b"\0" * 8
 STARTED = time.time()
 

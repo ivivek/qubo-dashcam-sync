@@ -99,7 +99,7 @@ class Uploader(
     private val stateFile = File(src, STATE)
     private val acked = mutableMapOf<String, Long>()     // relpath -> size the Pi has
     private val skipped = mutableSetOf<String>()
-    private val newGps = mutableSetOf<File>()            // GPS files the Pi stored or grew this run
+    private val newGps = mutableMapOf<File, Long>()      // GPS files the Pi stored or grew this run -> bytes before
     @Volatile private var current: HttpsURLConnection? = null
 
     private fun conn(path: String, method: String): HttpsURLConnection {
@@ -225,7 +225,7 @@ class Uploader(
                             if (isGps) {
                                 r.gpsFiles++
                                 r.km += maxOf(0.0, Trips.km(String(body)) - Trips.km(String(body, 0, had)))
-                                newGps += f
+                                newGps[f] = minOf(newGps[f] ?: had.toLong(), had.toLong())
                             } else r.photos++
                             r.bytes += body.size
                         }

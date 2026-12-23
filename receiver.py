@@ -143,15 +143,16 @@ class Batch:
 
     def reset(self):
         self.n = dict.fromkeys(self.KEYS, 0)
-        self.n["gps_paths"] = set()          # GPS files stored or grown: for the trip count
+        self.n["gps_paths"] = {}             # GPS file stored or grown -> bytes it had before: trip count
         self.last = 0.0
 
-    def add(self, gps_path=None, **kw):
+    def add(self, gps_path=None, gps_old=0, **kw):
         with self.lock:
             for k, v in kw.items():
                 self.n[k] += v
             if gps_path:
-                self.n["gps_paths"].add(gps_path)
+                paths = self.n["gps_paths"]
+                paths[gps_path] = min(paths.get(gps_path, gps_old), gps_old)
             self.last = time.time()
 
     def take_if_quiet(self):
@@ -322,7 +323,7 @@ def store(kind, path, body):
         if old is not None:
             if kind == "gps" and body.startswith(old):
                 write_atomic(path, body)
-                BATCH.add(gps_path=path, gps_grown=1, points=len(POINT.findall(body)) - len(POINT.findall(old)),
+                BATCH.add(gps_path=path, gps_old=len(old), gps_grown=1, points=len(POINT.findall(body)) - len(POINT.findall(old)),
                           km=max(0.0, trips.km(body) - trips.km(old)))
                 return 201, "grown"
             if kind == "gps" and old.startswith(body):
